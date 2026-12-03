@@ -36,6 +36,8 @@
 
 GitHub Actions: [lượt QA số 1](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47219293750) đã đạt 15 ca đơn vị nhưng bị hủy do vượt thời gian ở bước TCP/WebSocket; không tính là đạt. Lần kiểm thử tiếp theo được giới hạn thời gian cho tiến trình thử và chạy trực tiếp với bộ câu hỏi tổng duyệt mới.
 
+**GitHub Actions đã đạt:** [lượt QA số 3](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47222254253) trên [commit `6d2fa9e`](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/commit/6d2fa9e61fe3a0c971498b0bb5c73bd6db2e07da), hoàn tất khoảng **05:55 ngày 04/12/2026 (giờ Việt Nam)**. Đạt 16/16 ca máy chủ, 8 kết nối TCP/WebSocket và 8 phiên Chromium với ngân hàng tổng duyệt mới. Đây là kết quả mô phỏng, không thay cho tổng duyệt tại hội trường.
+
 Bổ sung: [44 câu tổng duyệt 22/12](BO_CAU_HOI_TONG_DUYET.md), với 16/16 ca máy chủ và kiểm thử 8 phiên Chromium trên máy thử. Bộ chưa thay thế đề niêm phong của giám khảo.
 
 ## Điều kiện còn thiếu trước khi phát hành
