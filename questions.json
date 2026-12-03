@@ -1,0 +1,165 @@
+{
+  "1": [
+    {
+      "text": "Ngày thành lập Quân đội nhân dân Việt Nam?",
+      "options": [
+        "19/8/1945",
+        "22/12/1944",
+        "2/9/1945",
+        "30/4/1975"
+      ],
+      "correct": "B"
+    },
+    {
+      "text": "Ngày hội Quốc phòng toàn dân được tổ chức vào ngày nào?",
+      "options": [
+        "22/12",
+        "20/11",
+        "26/3",
+        "1/5"
+      ],
+      "correct": "A"
+    },
+    {
+      "text": "Năm 2026 kỷ niệm bao nhiêu năm thành lập QĐND Việt Nam?",
+      "options": [
+        "80",
+        "81",
+        "82",
+        "83"
+      ],
+      "correct": "C"
+    },
+    {
+      "text": "Ngày Quốc khánh Việt Nam?",
+      "options": [
+        "2/9",
+        "1/6",
+        "22/12",
+        "27/7"
+      ],
+      "correct": "A"
+    },
+    {
+      "text": "Ngày Thương binh - Liệt sĩ?",
+      "options": [
+        "20/11",
+        "27/7",
+        "8/3",
+        "1/5"
+      ],
+      "correct": "B"
+    },
+    {
+      "text": "Ngày hội Quốc phòng toàn dân bắt đầu từ năm nào?",
+      "options": [
+        "1944",
+        "1975",
+        "1989",
+        "2000"
+      ],
+      "correct": "C"
+    },
+    {
+      "text": "Năm 2026 kỷ niệm bao nhiêu năm Ngày hội Quốc phòng toàn dân?",
+      "options": [
+        "35",
+        "36",
+        "37",
+        "38"
+      ],
+      "correct": "C"
+    },
+    {
+      "text": "Ngày Giải phóng miền Nam, thống nhất đất nước?",
+      "options": [
+        "30/4",
+        "2/9",
+        "19/5",
+        "22/12"
+      ],
+      "correct": "A"
+    },
+    {
+      "text": "Đạo lý nào thể hiện lòng biết ơn thế hệ đi trước?",
+      "options": [
+        "Uống nước nhớ nguồn",
+        "Có công mài sắt",
+        "Đi một ngày đàng",
+        "Học đi đôi với hành"
+      ],
+      "correct": "A"
+    },
+    {
+      "text": "Trường chúng ta mang tên nhân vật nào?",
+      "options": [
+        "Phạm Văn Đồng",
+        "Phạm Kiệt",
+        "Võ Nguyên Giáp",
+        "Trần Hưng Đạo"
+      ],
+      "correct": "B"
+    }
+  ],
+  "2": [
+    {
+      "text": "Ngày thành lập quân đội là ngày nào?",
+      "guide": "22/12/1944",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    },
+    {
+      "text": "Năm thành lập quân đội?",
+      "guide": "1944",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    },
+    {
+      "text": "Ngày hội Quốc phòng toàn dân bắt đầu năm nào?",
+      "guide": "1989",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    },
+    {
+      "text": "Nêu tên vị tướng mà trường mang tên.",
+      "guide": "Phạm Kiệt",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    },
+    {
+      "text": "Nêu một hoạt động tri ân liệt sĩ.",
+      "guide": "Ví dụ: chăm sóc nghĩa trang liệt sĩ",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    },
+    {
+      "text": "Nêu một trách nhiệm của học sinh với Tổ quốc.",
+      "guide": "Ví dụ: học tập, chấp hành pháp luật",
+      "keyword": "Quân đội nhân dân Việt Nam"
+    }
+  ],
+  "3": [
+    {
+      "text": "Trình bày ý nghĩa ngày 22/12.",
+      "guide": "Nêu truyền thống và ý nghĩa giáo dục."
+    },
+    {
+      "text": "Trách nhiệm của học sinh với Tổ quốc?",
+      "guide": "Nêu việc làm cụ thể."
+    },
+    {
+      "text": "Trình bày hiểu biết về Phạm Kiệt.",
+      "guide": "Đối chiếu tài liệu chính thức."
+    },
+    {
+      "text": "Ý nghĩa Ngày hội Quốc phòng toàn dân?",
+      "guide": "Nêu vai trò toàn dân."
+    },
+    {
+      "text": "Truyền thống cách mạng Quảng Ngãi?",
+      "guide": "Nêu ví dụ phù hợp."
+    },
+    {
+      "text": "Em làm gì để thể hiện lòng biết ơn?",
+      "guide": "Nêu việc làm thiết thực."
+    }
+  ],
+  "settings": {
+    "correct_points": 10
+  }
+}
