@@ -20,7 +20,8 @@ if args.init:
         "PKS_ADMIN_PIN":secrets.token_urlsafe(14),"PKS_STAGE_CODE":secrets.token_urlsafe(12),
         "PKS_TEAM_CODES":",".join(secrets.token_urlsafe(9) for _ in range(6)),
         "PKS_BACKUP_KEY":secrets.token_urlsafe(40),"PKS_MODE":"rehearsal",
-        "PKS_STATE_PATH":"private/rehearsal-state.json",
+        "PKS_BANK_PATH":str(Path(__file__).resolve().with_name("questions.rehearsal.json")),
+        "PKS_STATE_PATH":str(args.config.resolve().with_suffix(".state.json")),
     }
     fd=os.open(args.config,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
     with os.fdopen(fd,"w",encoding="utf-8") as file: json.dump(params,file,ensure_ascii=False,indent=2)

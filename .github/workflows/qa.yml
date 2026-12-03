@@ -14,5 +14,13 @@ jobs:
       - run: pip install -r requirements.txt httpx playwright "websockets>=15,<17"
       - run: python -m playwright install --with-deps chromium
       - run: python -m unittest -v test_app
-      - run: python test_network.py
-      - run: python test_browser.py
+      - name: Run TCP/WebSocket rehearsal with the 44-question bank
+        timeout-minutes: 2
+        run: python -u test_network.py
+        env:
+          PKS_TEST_BANK_PATH: questions.rehearsal.json
+      - name: Run 8-browser rehearsal with the 44-question bank
+        timeout-minutes: 2
+        run: python -u test_browser.py
+        env:
+          PKS_TEST_BANK_PATH: questions.rehearsal.json

@@ -34,7 +34,9 @@
 | Render | Chỉ kiểm tra read-only bản live cũ; không tạo phòng thi, không nhập bài hay ghi điểm thật. |
 | LAN/thiết bị thật | Chưa chạy 6 máy đội + máy MC + sân khấu tại hội trường, chưa nghe loa, chưa thử cắt Internet trên LAN hội trường hoặc đo độ trễ từng máy. |
 
-GitHub Actions: [lượt QA số 1](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47219293750) đang chạy tại thời điểm cập nhật báo cáo; không tính là đạt khi chưa có kết luận.
+GitHub Actions: [lượt QA số 1](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47219293750) đã đạt 15 ca đơn vị nhưng bị hủy do vượt thời gian ở bước TCP/WebSocket; không tính là đạt. Lần kiểm thử tiếp theo được giới hạn thời gian cho tiến trình thử và chạy trực tiếp với bộ câu hỏi tổng duyệt mới.
+
+Bổ sung: [44 câu tổng duyệt 22/12](BO_CAU_HOI_TONG_DUYET.md), với 16/16 ca máy chủ và kiểm thử 8 phiên Chromium trên máy thử. Bộ chưa thay thế đề niêm phong của giám khảo.
 
 ## Điều kiện còn thiếu trước khi phát hành
 

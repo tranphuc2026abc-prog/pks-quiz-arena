@@ -201,5 +201,20 @@ class TestArena(unittest.TestCase):
         self.assertEqual(migrated.s["phase"],"closed")
         self.assertEqual(self.file.read_text(encoding="utf-8"),raw)
 
+    def test_new_rehearsal_bank_and_exclusion_from_competition(self):
+        sample=Path("questions.rehearsal.json").resolve()
+        q=read_bank(sample)
+        all_items=[x for deck in (q,q["reserve"]) for k in ("1","2","3") for x in deck[k]]
+        self.assertEqual(len({x["text"].casefold() for x in all_items}),44)
+        for deck in (q,q["reserve"]):
+            self.assertEqual([len(deck[k]) for k in ("1","2","3")],[10,6,6])
+            self.assertTrue(all(2 <= sum(x["correct"]==c for x in deck["1"]) <= 3 for c in "ABCD"))
+        with patch.dict(os.environ,{"PKS_BANK_PATH":str(sample)}):
+            self.assertEqual(Arena().q["2"][0]["keyword"],"Tri ân")
+        copy_path=self.file.parent/"rehearsal-copy.json"
+        copy_path.write_bytes(sample.read_bytes())
+        with patch.dict(os.environ,{"PKS_MODE":"competition","PKS_BANK_PATH":str(copy_path)}):
+            with self.assertRaisesRegex(RuntimeError,"không trùng"): Arena()
+
 
 if __name__=="__main__": unittest.main()

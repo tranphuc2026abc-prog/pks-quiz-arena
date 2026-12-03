@@ -19,8 +19,8 @@ async def main():
         port=bound.getsockname()[1]
     base=f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory() as td:
-        env={**os.environ,**CONFIG,"PKS_STATE_PATH":str(Path(td)/"state.json"),"PKS_BANK_PATH":""}
-        with subprocess.Popen([sys.executable,"-m","uvicorn","app:app","--host","127.0.0.1","--port",str(port),"--log-level","warning"],env=env) as proc:
+        env={**os.environ,**CONFIG,"PKS_STATE_PATH":str(Path(td)/"state.json"),"PKS_BANK_PATH":os.getenv("PKS_TEST_BANK_PATH","")}
+        with subprocess.Popen([sys.executable,"-m","uvicorn","app:app","--host","127.0.0.1","--port",str(port),"--log-level","warning","--timeout-graceful-shutdown","3"],env=env) as proc:
             try:
                 async with httpx.AsyncClient(trust_env=False) as http:
                     for i in range(100):
@@ -117,6 +117,10 @@ async def main():
                     await b.close()
             finally:
                 proc.terminate()
+                try: proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
-if __name__=="__main__": asyncio.run(main())
+if __name__=="__main__": asyncio.run(asyncio.wait_for(main(),timeout=75))

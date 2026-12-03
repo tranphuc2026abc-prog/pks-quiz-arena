@@ -16,6 +16,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
 BASE = Path(__file__).resolve().parent
+PUBLIC_BANKS = (BASE/"questions.json", BASE/"questions.rehearsal.json")
 COUNTS = {"1": 10, "2": 6, "3": 6}
 ROUNDS = (1, 2, 3)
 TEAMS = list(range(6))
@@ -65,12 +66,12 @@ class Arena:
         if self.mode not in {"rehearsal", "competition"}:
             raise RuntimeError("PKS_MODE phải là rehearsal hoặc competition")
         bank_path = os.getenv("PKS_BANK_PATH")
-        if self.mode == "competition" and (not bank_path or Path(bank_path).resolve() == BASE/"questions.json"):
+        if self.mode == "competition" and (not bank_path or Path(bank_path).resolve() in PUBLIC_BANKS):
             raise RuntimeError("Chế độ thi chính thức phải có ngân hàng riêng PKS_BANK_PATH")
         self.q = read_bank(bank_path or BASE/"questions.json")
         if self.mode=="competition":
-            demo=read_bank(BASE/"questions.json")
-            public={item["text"].strip().casefold() for deck in (demo,demo["reserve"]) for rnd in COUNTS for item in deck[rnd]}
+            demos=[read_bank(p) for p in PUBLIC_BANKS]
+            public={item["text"].strip().casefold() for demo in demos for deck in (demo,demo["reserve"]) for rnd in COUNTS for item in deck[rnd]}
             formal=[item["text"].strip().casefold() for deck in (self.q,self.q["reserve"]) for rnd in COUNTS for item in deck[rnd]]
             if public.intersection(formal) or len(set(formal))!=44:
                 raise RuntimeError("44 câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
