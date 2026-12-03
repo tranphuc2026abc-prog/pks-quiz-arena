@@ -8,6 +8,7 @@
 - Mốc ban đầu của `main` và `feature/competition-ready-v2`: [`ac2bd55`](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/commit/ac2bd55e0e23d4e1e31cb14476642e1b3051c7ab). Render Free báo deploy `dep-dc8dtrqjnfac73dim9kg` **Live** tại cùng commit, từ `main`, Auto-Deploy **bật**. Đây là kiểm tra **bản cũ**, không phải bản ứng viên.
 - Kiểm tra HTTP trực tiếp: 1 lần trang chủ và 3 lần `/health` đều trả HTTP 200. Không tái hiện được 503 trong lượt này. Truy vấn nhật ký HTTP 502/503 của dịch vụ không có bản ghi trả về; điều đó không loại trừ lỗi ở lớp hạ tầng hoặc trước đó.
 - [Render Free](https://render.com/docs/free) có thể tạm ngủ sau 15 phút không có lưu lượng và mất khoảng một phút để khởi động lại; tệp trên ổ đĩa tạm không được bảo đảm qua restart/redeploy. Giữ gói miễn phí thì không thể cam kết hết 503. Giảm tác động bằng kiểm tra trước giờ thi, kết nối lại có giãn cách, thử LAN và giữ bản sao/phiếu ghi điểm ngoài Render.
+- Bản mã đã kiểm thử: [`0814537`](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/commit/0814537cc980b394d1df924e3b82eb2bc7586232). [Pull request nháp #1](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/pull/1), chưa hợp nhất.
 - [Nhánh V2](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/tree/feature/competition-ready-v2) | [Lịch sử commit V2](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/commits/feature/competition-ready-v2/) | [So sánh thay đổi với main](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/compare/main...feature/competition-ready-v2)
 
 ## Những điểm đã xử lý trên bản ứng viên
@@ -32,6 +33,8 @@
 | [Uvicorn + Chromium](evidence/browser-rehearsal.txt) | **8 phiên Chromium độc lập trên một máy mô phỏng**. Qua giao diện: 6 đội gửi đáp án, điểm và 00:00 đồng bộ, giấu đáp án trước công bố, tranh chuông, nộp/chấm/hoàn tác/tải bản sao; MC điều khiển được Web Audio chạy ở sân khấu. Không đo được loa vật lý. |
 | Render | Chỉ kiểm tra read-only bản live cũ; không tạo phòng thi, không nhập bài hay ghi điểm thật. |
 | LAN/thiết bị thật | Chưa chạy 6 máy đội + máy MC + sân khấu tại hội trường, chưa nghe loa, chưa thử cắt Internet trên LAN hội trường hoặc đo độ trễ từng máy. |
+
+GitHub Actions: [lượt QA số 1](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47219293750) đang chạy tại thời điểm cập nhật báo cáo; không tính là đạt khi chưa có kết luận.
 
 ## Điều kiện còn thiếu trước khi phát hành
 
