@@ -1,3 +1,5 @@
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Ftranphuc2026abc-prog%2Fpks-quiz-arena)
+
 # PKS QUIZ ARENA — Bản thử nghiệm trực tuyến
 
 Hệ thống thi ngoại khóa 6 đội, 3 vòng, đồng bộ qua WebSocket.
