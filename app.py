@@ -1,170 +1,508 @@
-import asyncio, json, time, os
+"""Single-worker competition server; secrets and official questions stay server-side."""
+import asyncio
+import copy
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from collections import deque
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from urllib.parse import urlsplit
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
-BASE=Path(__file__).parent
-app=FastAPI(title="PKS QUIZ ARENA")
-Q=json.loads((BASE/'questions.json').read_text(encoding='utf8'))
-PIN=os.getenv('PKS_ADMIN_PIN','246810')
-CODES=os.getenv('PKS_TEAM_CODES','1011,2022,3033,4044,5055,6066').split(',')
-if len(CODES)!=6 or len(set(CODES))!=6: raise RuntimeError("PKS_TEAM_CODES phải gồm 6 mã khác nhau")
-lock=asyncio.Lock()
-clients={}
+BASE = Path(__file__).resolve().parent
+COUNTS = {"1": 10, "2": 6, "3": 6}
+ROUNDS = (1, 2, 3)
+TEAMS = list(range(6))
+CUES = {"test", "intro", "win", "right", "wrong"}
+
+
+def read_bank(path):
+    q = json.loads(Path(path).read_text(encoding="utf-8"))
+    for deck in (q, q["reserve"]):
+        for rnd, n in COUNTS.items():
+            if not isinstance(deck[rnd], list) or len(deck[rnd]) != n:
+                raise ValueError(f"Vòng {rnd} phải có {n} câu mỗi bộ")
+            for item in deck[rnd]:
+                if not isinstance(item["text"], str) or not item["text"].strip():
+                    raise ValueError("Câu hỏi thiếu nội dung")
+                if rnd == "1":
+                    if len(item["options"]) != 4 or not all(isinstance(x, str) and x.strip() for x in item["options"]) or item["correct"] not in tuple("ABCD"):
+                        raise ValueError("Trắc nghiệm phải có 4 lựa chọn và đáp án A–D")
+                elif not isinstance(item.get("guide"), str) or not item["guide"].strip():
+                    raise ValueError("Thiếu hướng dẫn chấm")
+    keywords = {item.get("keyword") for d in (q, q["reserve"]) for item in d["2"]}
+    if len(keywords) != 1 or not isinstance(next(iter(keywords)), str) or not next(iter(keywords)).strip():
+        raise ValueError("Các câu vòng 2 phải có cùng từ khóa")
+    if type(q["settings"]["correct_points"]) is not int or not 1 <= q["settings"]["correct_points"] <= 1000:
+        raise ValueError("Điểm trắc nghiệm không hợp lệ")
+    return q
+
 
 def initial():
-    return dict(round=1,index=0,phase='idle',deadline=0,scores=[0]*6,answers={},buzz=[],mode='lock',turn=0,blocked=[],tiles=[],used=[],revealed=False,log=[],eligible=list(range(6)),kind='question',duration=20)
+    return dict(round=1, index=0, phase="idle", deadline=0, scores=[0]*6, answers={}, buzz=[],
+                turn=0, blocked=[], tiles=[], used=[], revealed=False, log=[], eligible=TEAMS[:],
+                kind="question", duration=20, slot=secrets.token_hex(8), opened=False,
+                expired=False, bank="main", swaps={}, consumed=[], practice={}, marked=[], journal=[],
+                audio={"mute":False, "volume":35, "seq":0, "cue":None}, stage_ready=False,
+                keyword_revealed=False)
 
-S=initial()
-if (BASE/'state.json').exists():
-    try:
-        S.update(json.loads((BASE/'state.json').read_text(encoding='utf8')))
-        S['phase']='closed'
-        S['deadline']=0
-    except (OSError,ValueError): S=initial()
 
-def question():
-    return Q[str(S['round'])][S['index']]
+def number(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError("Giá trị không hợp lệ")
+    return value
 
-def save():
-    p=BASE/'state.tmp'
-    p.write_text(json.dumps(S,ensure_ascii=False),encoding='utf8')
-    p.replace(BASE/'state.json')
 
-def view(role,team):
-    q=question()
-    d={k:v for k,v in S.items() if k not in ('answers','log')}
-    d['question']={k:v for k,v in q.items() if k not in ('correct','guide','keyword')}
-    d['now']=time.time()
-    d['submitted']=list(S['answers'])
-    d['mine']=S['answers'].get(str(team)) if role=='team' else None
-    d['role']=role
-    d['team']=team
-    if role=='admin' or S['revealed']:
-        d['question']={k:v for k,v in q.items() if role=='admin' or k!='keyword'}
-        d['answers']=S['answers']
-    if role=='admin': d['log']=S['log'][-15:]
-    if S['round'] in (2,3) and S['phase']=='idle' and role!='admin': d['question']={}
-    return d
+class Arena:
+    def __init__(self):
+        self.mode = os.getenv("PKS_MODE", "rehearsal")
+        if self.mode not in {"rehearsal", "competition"}:
+            raise RuntimeError("PKS_MODE phải là rehearsal hoặc competition")
+        bank_path = os.getenv("PKS_BANK_PATH")
+        if self.mode == "competition" and (not bank_path or Path(bank_path).resolve() == BASE/"questions.json"):
+            raise RuntimeError("Chế độ thi chính thức phải có ngân hàng riêng PKS_BANK_PATH")
+        self.q = read_bank(bank_path or BASE/"questions.json")
+        if self.mode=="competition":
+            demo=read_bank(BASE/"questions.json")
+            public={item["text"].strip().casefold() for deck in (demo,demo["reserve"]) for rnd in COUNTS for item in deck[rnd]}
+            formal=[item["text"].strip().casefold() for deck in (self.q,self.q["reserve"]) for rnd in COUNTS for item in deck[rnd]]
+            if public.intersection(formal) or len(set(formal))!=44:
+                raise RuntimeError("44 câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
+        self.fingerprint = hashlib.sha256(json.dumps(self.q, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        self.pin = os.getenv("PKS_ADMIN_PIN", "")
+        self.stage_code = os.getenv("PKS_STAGE_CODE", "")
+        self.codes = [x.strip() for x in os.getenv("PKS_TEAM_CODES", "").split(",")]
+        credentials = [self.pin, self.stage_code, *self.codes]
+        if (len(self.codes) != 6 or len(set(credentials)) != 8
+                or any(not 6 <= len(x) <= 128 for x in credentials)
+                or {self.pin, *self.codes} & {"246810", "1011", "2022", "3033", "4044", "5055", "6066"}):
+            raise RuntimeError("Cần 8 mã truy cập riêng, mỗi mã từ 6 ký tự, không dùng mã mẫu cũ")
+        self.secret = os.getenv("PKS_BACKUP_KEY", "").encode()
+        if len(self.secret) < 32:
+            raise RuntimeError("PKS_BACKUP_KEY phải có ít nhất 32 ký tự")
+        self.path = Path(os.getenv("PKS_STATE_PATH", str(BASE/"state.json")))
+        self.lock = asyncio.Lock()
+        self.clients = {}
+        self.failures = {}
+        self.admissions = deque()
+        self.mono0, self.wall0 = time.monotonic(), time.time()
+        self.due = 0
+        self.s = initial()
+        if self.path.exists():
+            old = json.loads(self.path.read_text(encoding="utf-8"))
+            if "signature" in old:
+                self.s = self.decode(old)
+            elif self.mode == "rehearsal":
+                self.s.update({k:old[k] for k in ("round","index","scores","turn","blocked","tiles","used","answers","buzz","revealed","log") if k in old})
+                self.s["phase"]="closed" if old.get("phase") in ("open","closed","buzz") else "idle"
+                self.s["opened"]=self.s["phase"]=="closed"
+            else:
+                raise RuntimeError("Dùng tệp trạng thái mới cho thi chính thức; giữ nguyên tệp bản cũ")
+            self.pause()
+        self.s["stage_ready"] = False
 
-async def broadcast():
-    for ws,(role,team) in list(clients.items()):
-        try: await asyncio.wait_for(ws.send_json(view(role,team)),1)
-        except Exception: clients.pop(ws,None)
+    def now(self):
+        return self.wall0 + time.monotonic() - self.mono0
 
-def close():
-    S.update(phase='closed',deadline=0)
+    def deadline(self, duration):
+        self.due = time.monotonic() + duration
+        self.s.update(deadline=self.now()+duration, duration=duration, expired=False)
 
-def score(team,points):
-    S['scores'][team]+=points
-    S['log'].append(f'Đội {team+1}: {points:+d} điểm')
+    def pause(self):
+        if self.s["phase"] in ("open","buzz"):
+            self.s["phase"] = "closed"
+        self.s["deadline"] = 0
+        self.due = 0
+        self.s["slot"] = secrets.token_hex(8)
 
-def reset_lot():
-    S.update(phase='idle',deadline=0,answers={},buzz=[],revealed=False,eligible=list(range(6)),kind='question')
+    def key(self):
+        return f'{self.s["round"]}:{self.s["index"]}'
 
-@app.get('/health')
-def health(): return {'ok':True}
+    def question(self):
+        s = self.s
+        reserve = s["swaps"].get(self.key())
+        if reserve is not None or s["bank"] == "reserve":
+            return self.q["reserve"][str(s["round"])][s["index"] if reserve is None else reserve]
+        return self.q[str(s["round"])][s["index"]]
 
-@app.get('/')
-def home(): return FileResponse(BASE/'index.html')
+    def payload(self, role, team):
+        s = self.s
+        private = {"answers","log","practice","journal","swaps","consumed","marked"}
+        d = {k:v for k,v in s.items() if k not in private}
+        d.update(type="state", now=self.now(), role=role, team=team, rehearsal=self.mode!="competition",
+                 submitted=list(s["answers"]), practice_submitted=list(s["practice"]),
+                 mine=s["answers"].get(str(team)) if role=="team" else None)
+        d["my_practice"] = s["practice"].get(str(team)) if role=="team" else None
+        q = self.question()
+        d["question"] = {k:q[k] for k in ("text","options") if k in q} if role=="admin" or s["opened"] else {}
+        if role == "admin" or s["revealed"]:
+            for key in ("correct","guide"):
+                if key in q:
+                    d["question"][key] = q[key]
+        if s["round"] == 2 and (role=="admin" or s["keyword_revealed"]):
+            d["question"]["keyword"] = self.q["2"][0]["keyword"]
+        if role == "admin":
+            d.update(answers=s["answers"], practice=s["practice"], log=s["log"][-30:],
+                     reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]))
+            d["reserve_titles"] = [x["text"] for x in self.q["reserve"][str(s["round"])]]
+        return d
 
-@app.get('/results')
-def results(pin:str=''):
-    if pin!=PIN: return JSONResponse({'error':'Sai PIN'},403)
-    return JSONResponse(S)
+    def signed(self):
+        data = {"version":2,"bank_fingerprint":self.fingerprint,"mode":self.mode,"state":self.s}
+        blob = json.dumps(data, sort_keys=True, separators=(",",":"), ensure_ascii=False).encode()
+        return {**data,"signature":hmac.new(self.secret,blob,"sha256").hexdigest()}
 
-@app.websocket('/ws')
-async def socket(ws:WebSocket):
-    await ws.accept()
-    try:
-        auth=await ws.receive_json()
-        role=auth.get('role')
-        team=int(auth.get('team',-1))
-        code=str(auth.get('code',''))
-        if not (role=='screen' or role=='admin' and code==PIN or role=='team' and 0<=team<6 and code==CODES[team]):
-            await ws.send_json({'error':'Sai mã truy cập'})
-            await ws.close()
-            return
-        async with lock:
-            clients[ws]=(role,team)
-            await ws.send_json(view(role,team))
-        while True:
-            m=await ws.receive_json()
-            a=m.get('action')
-            async with lock:
-                if S['deadline'] and time.time()>=S['deadline']: close()
-                if role=='admin':
-                    if a=='reset':
-                        S.clear()
-                        S.update(initial())
-                    elif a=='round':
-                        r=int(m['value'])
-                        if r in (1,2,3):
-                            S.update(round=r,index=0,turn=0,tiles=[],used=[],blocked=[])
-                            reset_lot()
-                    elif a=='next':
-                        if S['round']==1 and S['revealed'] and S['index']<len(Q['1'])-1:
-                            S['index']+=1
-                            reset_lot()
-                        elif S['round']!=1:
-                            S['turn']=(S['turn']+1)%6
-                            reset_lot()
-                    elif a=='turn':
-                        S['turn']=int(m['value'])%6
-                    elif a=='open':
-                        if S['phase']=='idle':
-                            S['duration']=max(1,min(600,int(m.get('duration',20))))
-                            S['phase']='open'
-                            S['deadline']=time.time()+S['duration']
-                            S['eligible']=[S['turn']] if S['round'] in (2,3) else list(range(6))
-                    elif a=='close': close()
-                    elif a=='reveal':
-                        if not S['revealed']:
-                            close()
-                            S['revealed']=True
-                            if S['round']==1:
-                                for t,v in S['answers'].items():
-                                    if v['answer']==question()['correct']:
-                                        score(int(t),int(Q['settings']['correct_points']))
-                    elif a=='buzzopen':
-                        S.update(phase='buzz',buzz=[],mode=m.get('mode','lock'),kind=m.get('kind','question'),deadline=time.time()+max(1,min(600,int(m.get('duration',20)))))
-                        S['eligible']=[i for i in range(6) if i not in S['blocked']] if S['kind']=='keyword' else [i for i in range(6) if i!=S['turn']]
-                    elif a=='score':
-                        score(int(m['team'])%6,max(-1000,min(1000,int(m['points']))))
-                    elif a=='tile' and S['round']==2:
-                        if S['index'] not in S['tiles']: S['tiles'].append(S['index'])
-                    elif a=='block':
-                        t=int(m['team'])%6
-                        if t not in S['blocked']: S['blocked'].append(t)
-                elif role=='team':
-                    if a=='answer' and S['round']==1 and S['phase']=='open' and str(team) not in S['answers'] and m.get('value') in ('A','B','C','D'):
-                        S['answers'][str(team)]={'answer':m['value'],'seconds':round(time.time()-(S['deadline']-S['duration']),3)}
-                    elif a=='buzz' and S['phase']=='buzz' and team in S['eligible'] and team not in S['buzz']:
-                        S['buzz'].append(team)
-                        if S['mode']=='lock': close()
-                    elif a=='pick' and S['round'] in (2,3) and S['phase']=='idle' and team==S['turn']:
-                        i=int(m['value'])
-                        used=S['used'] if S['round']==3 else S['tiles']
-                        if 0<=i<len(Q[str(S['round'])]) and i not in used:
-                            S['index']=i
-                            S['phase']='open'
-                            S['eligible']=[team]
-                            S['duration']=180 if S['round']==3 else 30
-                            S['deadline']=time.time()+S['duration']
-                            if S['round']==3: S['used'].append(i)
-                save()
-                await broadcast()
-    except (WebSocketDisconnect,ValueError,KeyError,TypeError): pass
-    finally: clients.pop(ws,None)
+    def decode(self, document):
+        data = {k:document[k] for k in ("version","bank_fingerprint","mode","state")}
+        blob = json.dumps(data, sort_keys=True, separators=(",",":"), ensure_ascii=False).encode()
+        if not hmac.compare_digest(hmac.new(self.secret,blob,"sha256").hexdigest(),str(document["signature"])):
+            raise ValueError("Bản sao không có chữ ký hợp lệ")
+        if data["version"]!=2 or data["bank_fingerprint"]!=self.fingerprint or data["mode"]!=self.mode:
+            raise ValueError("Bản sao không cùng ngân hàng hoặc chế độ")
+        if set(data["state"]) != set(initial()):
+            raise ValueError("Cấu trúc bản sao không đúng")
+        return data["state"]
 
-@app.on_event('startup')
-async def start():
+    def save(self):
+        temporary = self.path.with_name(self.path.name+".tmp")
+        blob = json.dumps(self.signed(),ensure_ascii=False)
+        fd = os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+        with os.fdopen(fd,"w",encoding="utf8") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary,self.path)
+
+    def publish(self):
+        for role,team,queue in self.clients.values():
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(json.dumps(self.payload(role,team),ensure_ascii=False))
+
+    def record(self, message, deltas):
+        self.s["journal"].append((message, deltas))
+        self.s["log"].append(message)
+        for t,p in deltas:
+            self.s["scores"][t] += p
+
+    def new_slot(self):
+        self.due = 0
+        self.s.update(phase="idle",deadline=0,answers={},buzz=[],revealed=False,opened=False,
+                      expired=False,eligible=TEAMS[:],kind="question",slot=secrets.token_hex(8))
+
+    def expire(self):
+        if self.due and time.monotonic()>=self.due:
+            self.due=0
+            self.s.update(phase="closed", expired=True)
+            return True
+        return False
+
+    def apply(self, role, team, m):
+        s = self.s
+        a = m.get("action")
+        if a=="ping":
+            return False
+        if role=="screen":
+            if a!="stage_ready" or type(m.get("ready")) is not bool:
+                raise ValueError("Màn hình chỉ có quyền trình chiếu")
+            s["stage_ready"] = m["ready"]
+            return True
+        if role=="team":
+            if m.get("slot")!=s["slot"]:
+                raise ValueError("Lượt đã thay đổi, hãy kiểm tra màn hình")
+            t = str(team)
+            if a=="pick" and s["round"] in (2,3) and s["phase"]=="idle" and team==s["turn"]:
+                i = number(m.get("value"),0,5)
+                if i in s["used"]:
+                    raise ValueError("Ô đã được chọn")
+                s.update(index=i, phase="open", eligible=[team], opened=True)
+                s["used"].append(i)
+                self.deadline(180 if s["round"]==3 else 30)
+            elif a=="answer" and s["round"]==1 and s["phase"]=="open" and t not in s["answers"] and m.get("value") in tuple("ABCD"):
+                s["answers"][t]={"answer":m["value"],"seconds":round(max(0,s["duration"]-(self.due-time.monotonic())),3)}
+            elif a=="buzz" and s["phase"]=="buzz" and team in s["eligible"] and not s["buzz"]:
+                s["buzz"].append(team)
+                s.update(phase="closed",deadline=0)
+                self.due=0
+            elif a=="practice" and s["round"]==3 and s["phase"]=="open" and team==s["turn"] and t not in s["practice"]:
+                value=m.get("text")
+                if not isinstance(value,str) or not 1<=len(value.strip())<=8000:
+                    raise ValueError("Bài nộp phải từ 1 đến 8.000 ký tự")
+                s["practice"][t]={"text":value.strip(),"index":s["index"],"seconds":round(max(0,s["duration"]-(self.due-time.monotonic())),3)}
+                s.update(phase="closed",deadline=0)
+                self.due=0
+            else:
+                raise ValueError("Thao tác không hợp lệ trong lượt này")
+            return True
+        if role!="admin":
+            raise ValueError("Không có quyền điều hành")
+        if a=="audio":
+            audio=s["audio"]
+            if "cue" in m:
+                if m["cue"] not in CUES:
+                    raise ValueError("Âm thanh không hợp lệ")
+                audio.update(seq=audio["seq"]+1,cue=m["cue"])
+            elif "mute" in m and type(m["mute"]) is bool:
+                audio["mute"]=m["mute"]
+            elif "volume" in m:
+                audio["volume"]=number(m["volume"],0,100)
+            else: raise ValueError("Thiếu lệnh âm thanh")
+        elif a=="round":
+            r=number(m.get("value"),1,3)
+            if self.mode=="competition" and (r!=s["round"]+1 or s["phase"]!="closed" or (s["round"]==1 and (s["index"]!=9 or not s["revealed"])) or (s["round"]==2 and len(s["used"])!=6)):
+                raise ValueError("Chưa hoàn tất vòng trước hoặc vòng đã khóa")
+            if self.mode!="competition" and s["phase"] in ("open","buzz"):
+                raise ValueError("Đóng lượt hiện hành trước khi chuyển vòng")
+            s.update(round=r,index=0,turn=0,tiles=[],used=[],blocked=[],keyword_revealed=False)
+            self.new_slot()
+        elif a=="bank":
+            value=m.get("value")
+            if value not in ("main","reserve") or s["opened"] or s["round"]!=1 or s["index"]!=0 or s["consumed"] or s["scores"]!=[0]*6:
+                raise ValueError("Chỉ đổi toàn bộ ngân hàng trước khi bắt đầu")
+            s["bank"]=value
+        elif a=="reserve":
+            index=number(m.get("value"),0,COUNTS[str(s["round"])]-1)
+            target=number(m.get("target",s["index"]),0,COUNTS[str(s["round"])]-1)
+            key=f'{s["round"]}:{index}'
+            if s["opened"] or s["phase"]!="idle" or s["bank"]!="main" or key in s["consumed"] or (s["round"]!=1 and target in s["used"]) or (s["round"]==1 and target<s["index"]) or f'{s["round"]}:{target}' in s["swaps"]:
+                raise ValueError("Chỉ dùng một câu dự phòng chưa dùng trước khi mở lượt")
+            s["swaps"][f'{s["round"]}:{target}']=index
+            s["consumed"].append(key)
+        elif a=="turn" and s["phase"]=="idle" and s["round"]!=1:
+            t=number(m.get("value"),0,5)
+            if s["round"]==3 and str(t) in s["practice"]:
+                raise ValueError("Đội này đã nộp bài")
+            s["turn"]=t
+        elif a=="resume" and s["phase"]=="closed" and s["opened"] and not s["revealed"] and not s["expired"] and not s["buzz"] and not (s["round"]==3 and str(s["turn"]) in s["practice"]):
+            duration=number(m.get("duration",20),1,600)
+            s["phase"]="open"
+            self.deadline(duration)
+        elif a=="open" and s["round"]==1 and s["phase"]=="idle":
+            duration=number(m.get("duration",20),1,600)
+            s.update(phase="open",opened=True,eligible=TEAMS[:])
+            self.deadline(duration)
+        elif a=="close" and s["phase"] in ("open","buzz"):
+            self.due=0
+            s.update(phase="closed",deadline=0)
+        elif a=="reveal" and s["opened"] and s["phase"]=="closed" and not s["revealed"]:
+            s["revealed"]=True
+            if s["round"]==1:
+                d=[[int(t),self.q["settings"]["correct_points"]] for t,v in s["answers"].items() if v["answer"]==self.question()["correct"]]
+                self.record(f'Chấm câu {s["index"]+1}',d)
+        elif a=="next" and s["phase"]=="closed" and s["opened"]:
+            if s["round"]==1:
+                if not s["revealed"] or s["index"]>=9: raise ValueError("Chưa thể chuyển câu")
+                s["index"]+=1
+            else:
+                if len(s["used"])>=6: raise ValueError("Đã hết ô của vòng")
+                s["turn"]=(s["turn"]+1)%6
+                s["index"]=next(i for i in TEAMS if i not in s["used"])
+            self.new_slot()
+        elif a=="buzzopen" and s["round"]==2 and s["opened"] and s["phase"]=="closed":
+            kind=m.get("kind")
+            if kind not in ("question","keyword") or (kind=="question" and s["revealed"]): raise ValueError("Loại chuông không hợp lệ lúc này")
+            duration=number(m.get("duration",20),1,600)
+            if kind=="keyword" and s["keyword_revealed"]: raise ValueError("Từ khóa đã công bố")
+            s.update(phase="buzz",buzz=[],kind=kind,slot=secrets.token_hex(8))
+            s["eligible"]=[t for t in TEAMS if (t not in s["blocked"] if kind=="keyword" else t!=s["turn"])]
+            self.deadline(duration)
+        elif a=="block" and s["round"]==2 and s["kind"]=="keyword" and s["phase"]=="closed" and len(s["buzz"])==1:
+            if s["buzz"][0] not in s["blocked"]: s["blocked"].append(s["buzz"][0])
+        elif a=="tile" and s["round"]==2 and s["phase"]=="closed" and s["opened"] and s["index"] not in s["tiles"]:
+            s["tiles"].append(s["index"])
+        elif a=="keyword_reveal" and s["round"]==2 and s["phase"]=="closed":
+            s["keyword_revealed"]=True
+        elif a=="score" and s["phase"] not in ("open","buzz"):
+            t=number(m.get("team"),0,5)
+            p=number(m.get("points"),-1000,1000)
+            self.record(f'Đội {t+1}: {p:+d} điểm',[[t,p]])
+        elif a=="judge" and s["round"]==3 and s["phase"]=="closed":
+            t=number(m.get("team"),0,5)
+            if str(t) not in s["practice"] or t in s["marked"]: raise ValueError("Chưa nộp hoặc đã chấm")
+            p=number(m.get("points"),0,1000)
+            s["marked"].append(t)
+            self.record(f'Thực hành đội {t+1}: +{p} điểm',[[t,p]])
+        elif a=="undo" and s["phase"] not in ("open","buzz") and s["journal"]:
+            label,d=s["journal"].pop()
+            for t,p in d: s["scores"][t]-=p
+            if label.startswith("Thực hành") and d and d[0][0] in s["marked"]: s["marked"].remove(d[0][0])
+            s["log"].append("Hoàn tác: "+label)
+        elif a=="restore" and s["phase"] not in ("open","buzz"):
+            incoming=self.decode(m["backup"])
+            # Keep a separate signed copy of the current event before replacing it.
+            safety=self.path.with_name(self.path.name+".previous-"+secrets.token_hex(5))
+            fd=os.open(safety,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"w",encoding="utf8") as f: json.dump(self.signed(),f,ensure_ascii=False)
+            self.s=incoming
+            self.pause()
+            self.s["stage_ready"]=s["stage_ready"]
+        else:
+            raise ValueError("Thao tác không hợp lệ lúc này")
+        return True
+
+
+@asynccontextmanager
+async def lifespan(app):
+    arena=Arena()
+    app.state.arena=arena
     async def tick():
         while True:
-            await asyncio.sleep(.25)
-            async with lock:
-                if S['deadline'] and time.time()>=S['deadline']:
-                    close()
-                    save()
-                    await broadcast()
-    asyncio.create_task(tick())
+            await asyncio.sleep(.1)
+            async with arena.lock:
+                if arena.expire():
+                    try: arena.save()
+                    except OSError: app.state.storage_fault=True
+                    arena.publish()
+    app.state.storage_fault=False
+    task=asyncio.create_task(tick())
+    try: yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError): await task
+
+
+app=FastAPI(title="PKS QUIZ ARENA",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+
+
+@app.get("/health")
+def health():
+    return {"ok":True, "storage_warning":app.state.storage_fault}
+
+
+@app.get("/")
+def home():
+    return FileResponse(BASE/"index.html", headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
+
+
+@app.get("/arena.js")
+def script():
+    return FileResponse(BASE/"arena.js",media_type="application/javascript",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
+
+@app.get("/results")
+def retired_results():
+    return JSONResponse({"error":"Xuất kết quả từ màn hình điều hành"},410,headers={"Cache-Control":"no-store"})
+
+
+@app.websocket("/ws")
+async def socket(ws:WebSocket):
+    arena=app.state.arena
+    origin=ws.headers.get("origin")
+    host=ws.headers.get("host","")
+    try: valid_origin=origin and urlsplit(origin).scheme in ("http","https") and urlsplit(origin).netloc.lower()==host.lower()
+    except ValueError: valid_origin=False
+    if not valid_origin:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    connection=None
+    writer=None
+    queue=None
+    try:
+        ip=ws.client.host if ws.client else "unknown"
+        now=time.monotonic()
+        while arena.admissions and arena.admissions[0]<now-60: arena.admissions.popleft()
+        arena.failures={k:v for k,v in arena.failures.items() if v[0]>now}
+        if len(arena.admissions)>=240 or arena.failures.get(ip,(0,0))[1]>=12:
+            await ws.send_json({"type":"error","fatal":True,"error":"Quá nhiều lượt đăng nhập. Thử lại sau."})
+            await ws.close(code=1008)
+            return
+        arena.admissions.append(now)
+        raw=await asyncio.wait_for(ws.receive_text(),8)
+        if len(raw)>1024: raise ValueError("Thông tin đăng nhập quá dài")
+        cred=json.loads(raw)
+        if not isinstance(cred,dict): raise ValueError("Lệnh không hợp lệ")
+        role=cred.get("role")
+        team=cred.get("team") if role=="team" else -1
+        code=cred.get("code","")
+        expected=arena.pin if role=="admin" else arena.stage_code if role=="screen" else arena.codes[team] if type(team) is int and team in TEAMS and role=="team" else None
+        if expected is None or not isinstance(code,str) or not hmac.compare_digest(code.encode(),expected.encode()):
+            exp,n=arena.failures.get(ip,(now+60,0))
+            arena.failures[ip]=(exp,n+1)
+            await ws.send_json({"type":"error","fatal":True,"error":"Sai mã truy cập"})
+            await ws.close(code=1008)
+            return
+        async with arena.lock:
+            if any((r,t)==(role,team) for r,t,_ in arena.clients.values()):
+                await ws.send_json({"type":"error","fatal":False,"error":"Vai trò này đã kết nối ở thiết bị khác"})
+                await ws.close(code=1008)
+                return
+            connection=(role,team)
+            queue=asyncio.Queue(maxsize=1)
+            arena.clients[ws]=(*connection,queue)
+            queue.put_nowait(json.dumps(arena.payload(role,team),ensure_ascii=False))
+        # One writer per socket. Slow clients cannot delay the referee or other clients.
+        send_lock=asyncio.Lock()
+        async def send_message(payload):
+            async with send_lock: await asyncio.wait_for(ws.send_text(payload),2)
+        async def write_states():
+            try:
+                while True: await send_message(await queue.get())
+            except Exception:
+                with suppress(Exception): await ws.close(code=1011)
+        writer=asyncio.create_task(write_states())
+        incoming=deque()
+        while True:
+            raw=await ws.receive_text()
+            current=time.monotonic()
+            while incoming and incoming[0]<current-1: incoming.popleft()
+            if len(incoming)>=40:
+                await ws.close(code=1008)
+                return
+            incoming.append(current)
+            limit=1_000_000 if role=="admin" else 12_000
+            if len(raw)>limit:
+                await ws.close(code=1009)
+                return
+            try:
+                m=json.loads(raw)
+                if not isinstance(m,dict): raise ValueError("Lệnh không hợp lệ")
+                a=m.get("action")
+                if a=="ping":
+                    await send_message(json.dumps({"type":"pong","client":m.get("client"),"now":arena.now()}))
+                    continue
+                reply=None
+                async with arena.lock:
+                    if arena.expire():
+                        try: arena.save()
+                        except OSError: app.state.storage_fault=True
+                        arena.publish()
+                    if a=="export" and role=="admin":
+                        reply={"type":"backup","backup":arena.signed()}
+                        reply=json.dumps(reply,ensure_ascii=False)
+                    else:
+                        prior=copy.deepcopy(arena.s)
+                        due=arena.due
+                        try:
+                            updated=arena.apply(role,team,m)
+                            if updated and a!="stage_ready":
+                                arena.save()
+                        except Exception:
+                            arena.s,arena.due=prior,due
+                            raise
+                        if updated:
+                            if a!="stage_ready": app.state.storage_fault=False
+                            arena.publish()
+                if reply: await send_message(reply)
+            except (AttributeError,ValueError,TypeError,KeyError,IndexError) as e:
+                message=str(e) if type(e) is ValueError else "Lệnh không hợp lệ"
+                await send_message(json.dumps({"type":"error","error":message},ensure_ascii=False))
+            except OSError:
+                app.state.storage_fault=True
+                await send_message(json.dumps({"type":"error","error":"Không ghi được dữ liệu. Lệnh chưa áp dụng."},ensure_ascii=False))
+    except (WebSocketDisconnect,asyncio.TimeoutError,AttributeError,ValueError,RuntimeError):
+        with suppress(Exception): await ws.close(code=1008)
+    finally:
+        if writer:
+            writer.cancel()
+            with suppress(asyncio.CancelledError): await writer
+        async with arena.lock:
+            if arena.clients.pop(ws,None) is not None and connection[0]=="screen":
+                arena.s["stage_ready"]=False
+                arena.publish()

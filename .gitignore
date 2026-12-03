@@ -4,3 +4,9 @@ __pycache__/
 state.json
 state.tmp
 .venv/
+
+# Never add the sealed official/reserve question bank or event backups.
+private/
+state.json.*
+*.pks-backup.json
+pks-backup-*.json

@@ -1,30 +1,39 @@
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Ftranphuc2026abc-prog%2Fpks-quiz-arena)
+# PKS Quiz Arena V2
 
-# PKS QUIZ ARENA — Bản thử nghiệm trực tuyến
+Hệ thống ngoại khóa 6 đội, 1 điều hành, 1 sân khấu. Một máy chủ FastAPI đồng bộ trạng thái qua WebSocket. Nhánh V2 là bản ứng viên, chưa đồng nghĩa với phiên bản đang chạy trên Render.
 
-Hệ thống thi ngoại khóa 6 đội, 3 vòng, đồng bộ qua WebSocket.
+- [Hướng dẫn LAN và vận hành](docs/OPERATIONS.md)
+- [Báo cáo kiểm định](docs/QA_FINAL_REPORT.md)
 
-## Chạy trên Windows / máy tính
-Cài Python 3.11+, chạy `pip install -r requirements.txt`, sau đó:
-```bash
-uvicorn app:app --host 0.0.0.0 --port 8000
+## Tổng duyệt nhanh
+
+Cần Python 3.11 trở lên. Chạy trong thư mục dự án:
+
+```text
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -r requirements.txt
+python lan.py --init
+python lan.py
 ```
-Mở http://localhost:8000, hoặc IP LAN của máy chủ.
 
-## Triển khai Render
-1. Render Dashboard > New > Blueprint > Connect repository này.
-2. Render nhận `render.yaml`, cấu hình `PKS_TEAM_CODES` gồm 6 mã khác nhau phân cách bằng dấu phẩy.
-3. `PKS_ADMIN_PIN` được tạo ngẫu nhiên trong Environment. Ghi nhận và giữ kín mã này.
-4. Deploy và kiểm tra HTTPS/WebSocket với sáu thiết bị trước ngày thi.
+Mở `http://localhost:8000`. Mã đăng nhập được tạo riêng trong `private/lan.json`. Chỉ gửi cho đội mã của đội đó. Giữ mã quản trị, mã sân khấu và khóa sao lưu trong Ban tổ chức.
 
-Lưu ý: mã nguồn và **câu hỏi nháp** trong repo công khai. KHÔNG đưa câu hỏi chính thức/đáp án bí mật vào repo công khai; hãy đổi repository sang private trước khi sử dụng ngân hàng chính thức. Không sử dụng các mã PIN thử nghiệm cho ngày thi. Render free có thể tạm ngưng và không bảo đảm lưu trạng thái khi khởi động lại; cần kiểm thử và sao lưu trước khi thi chính thức.
+## Ngân hàng câu hỏi
 
-## Tệp
-- app.py: FastAPI + WebSocket + chấm điểm/điều hành.
-- index.html: điều hành, sân khấu, giao diện đội thi.
-- questions.json: 22 câu hỏi nháp, được thay khi nhận bộ chính thức.
-- render.yaml: cấu hình dịch vụ.
-- requirements.txt: thư viện.
-- test_app.py: kiểm thử cốt lõi.
+`questions.json` là **bộ công khai dùng tổng duyệt**: chính 10+6+6, dự phòng 10+6+6. Quản trị có thể chọn chạy cả bộ dự phòng trước khi bắt đầu hoặc thay từng ô chưa mở bằng câu dự phòng chưa dùng. Không công bố câu hỏi/đáp án chính thức qua GitHub, kể cả nhánh thử hoặc lịch sử commit.
 
-Phiên bản BETA. Chưa xác nhận có hosting đang hoạt động. Đăng nhập đồng thời tối đa 6 đội; quản trị, bảng sân khấu dùng cùng một trang web.
+Bộ chính thức dùng cùng cấu trúc JSON, lưu riêng ở `PKS_BANK_PATH` và chạy với `PKS_MODE=competition`. Phần mềm kiểm tra đủ 44 câu, đủ hướng dẫn chấm, không trùng câu trong bộ hoặc trùng nguyên văn với bộ công khai. Ban tổ chức vẫn phải duyệt nội dung và thang điểm; kiểm tra cấu trúc không thay cho duyệt đề.
+
+## Kiểm thử
+
+```text
+python -m pip install httpx playwright
+python -m playwright install chromium
+python -m unittest -v test_app
+python test_network.py
+python test_browser.py
+```
+
+Các ca dùng mã và dữ liệu mô phỏng; không đăng nhập hoặc ghi điểm vào Render. Nếu đã có Chromium tương thích, đặt `PKS_CHROMIUM` trỏ tới tệp thực thi.

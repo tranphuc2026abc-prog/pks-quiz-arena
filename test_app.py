@@ -1,21 +1,205 @@
-import asyncio
+import copy
+import json
+import os
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
-from app import app, S, initial
+from app import Arena, app, read_bank
 
-def test_health():
-    with TestClient(app) as c:
-        assert c.get('/health').json()=={'ok': True}
-        assert c.get('/').status_code==200
+CONFIG={"PKS_ADMIN_PIN":"qa_admin_9a","PKS_STAGE_CODE":"qa_stage_b3",
+        "PKS_TEAM_CODES":",".join(f"qa_team_{t}_7" for t in range(6)),
+        "PKS_BACKUP_KEY":"qa_key_do_not_use_in_production_F5","PKS_MODE":"rehearsal"}
+HEADERS={"Origin":"http://testserver"}
 
-def test_six_teams_and_lock():
-    S.clear(); S.update(initial())
-    with TestClient(app) as c, c.websocket_connect('/ws') as admin, c.websocket_connect('/ws') as a, c.websocket_connect('/ws') as b:
-        admin.send_json({'role':'admin','team':-1,'code':'246810'}); admin.receive_json()
-        a.send_json({'role':'team','team':0,'code':'1011'}); a.receive_json()
-        b.send_json({'role':'team','team':1,'code':'2022'}); b.receive_json()
-        admin.send_json({'action':'buzzopen','mode':'lock','kind':'keyword','duration':20})
-        admin.receive_json(); a.receive_json(); b.receive_json()
-        a.send_json({'action':'buzz'}); a.receive_json()
-        b.receive_json(); admin.receive_json()
-        b.send_json({'action':'buzz'}); b.receive_json()
-        assert S['buzz']==[0] and S['phase']=='closed'
+
+class TestArena(unittest.TestCase):
+    def setUp(self):
+        self.stack=ExitStack()
+        self.addCleanup(self.stack.close)
+        root=Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.file=root/"state.json"
+        self.stack.enter_context(patch.dict(os.environ,{**CONFIG,"PKS_STATE_PATH":str(self.file),"PKS_BANK_PATH":""}))
+        self.client=self.stack.enter_context(TestClient(app))
+        self.a=app.state.arena
+
+    def connect(self,role,team=-1,code=None):
+        ws=self.stack.enter_context(self.client.websocket_connect("/ws",headers=HEADERS))
+        default=CONFIG["PKS_ADMIN_PIN" if role=="admin" else "PKS_STAGE_CODE"] if role!="team" else f"qa_team_{team}_7"
+        ws.send_json({"role":role,"team":team,"code":default if code is None else code})
+        return ws,ws.receive_json()
+
+    def act(self,ws,action,**kw):
+        ws.send_json({"action":action,"slot":self.a.s["slot"],**kw})
+        return ws.receive_json()
+
+    def test_public_health_and_data_not_served(self):
+        self.assertTrue(self.client.get("/health").json()["ok"])
+        self.assertEqual(self.client.get("/").status_code,200)
+        self.assertEqual(self.client.get("/arena.js").status_code,200)
+        for path in ["/questions.json","/state.json","/docs","/openapi.json"]:
+            self.assertEqual(self.client.get(path).status_code,404)
+        self.assertEqual(self.client.get("/results").status_code,410)
+
+    def test_role_auth_duplicate_and_stage_cannot_control(self):
+        _,err=self.connect("screen",code="invalid")
+        self.assertTrue(err["fatal"])
+        t,state=self.connect("team",0)
+        self.assertEqual(state["question"],{})
+        _,err=self.connect("team",0)
+        self.assertIn("đã kết nối",err["error"])
+        screen,_=self.connect("screen")
+        self.assertEqual(self.act(screen,"score",team=0,points=99)["type"],"error")
+        self.assertEqual(self.act(t,"export")["type"],"error")
+        self.assertEqual(self.a.s["scores"],[0]*6)
+
+    def test_wrong_origin(self):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect):
+            with self.client.websocket_connect("/ws",headers={"Origin":"https://example.invalid"}): pass
+
+    def test_validation_and_server_timer(self):
+        admin,_=self.connect("admin")
+        self.assertEqual(self.act(admin,"open",duration=-1)["type"],"error")
+        self.assertEqual(self.act(admin,"reveal")["type"],"error")
+        self.assertEqual(self.act(admin,"open",duration=1)["phase"],"open")
+        tick=admin.receive_json()
+        self.assertTrue(tick["expired"])
+        self.assertEqual(tick["phase"],"closed")
+        self.assertEqual(self.act(admin,"reveal")["phase"],"closed")
+
+    def test_only_own_answer_until_reveal_and_single_score(self):
+        admin,_=self.connect("admin")
+        t,_=self.connect("team",0)
+        stage,_=self.connect("screen")
+        correct=self.a.question()["correct"]
+        self.act(admin,"open",duration=20)
+        self.assertNotIn("correct",t.receive_json()["question"])
+        self.assertNotIn("correct",stage.receive_json()["question"])
+        self.assertEqual(self.act(t,"answer",value=correct)["mine"]["answer"],correct)
+        self.assertNotIn("answers",stage.receive_json())
+        admin.receive_json()
+        self.assertEqual(self.act(t,"answer",value="D")["type"],"error")
+        self.act(admin,"close");t.receive_json();stage.receive_json()
+        self.act(admin,"reveal");t.receive_json()
+        self.assertEqual(stage.receive_json()["question"]["correct"],correct)
+        self.assertEqual(self.act(admin,"reveal")["type"],"error")
+        self.assertEqual(self.a.s["scores"][0],self.a.q["settings"]["correct_points"])
+
+    def test_use_reserve_before_open_and_once(self):
+        admin,_=self.connect("admin")
+        sample=self.a.q["reserve"]["1"][2]["text"]
+        self.assertEqual(self.act(admin,"reserve",value=2,target=0)["question"]["text"],sample)
+        self.assertEqual(self.act(admin,"reserve",value=2,target=1)["type"],"error")
+        self.act(admin,"open",duration=20)
+        self.assertEqual(self.act(admin,"reserve",value=3,target=0)["type"],"error")
+        self.assertEqual(self.a.question()["text"],sample)
+
+    def test_buzz_one_winner_and_wrong_keyword_block(self):
+        admin,_=self.connect("admin")
+        self.act(admin,"round",value=2)
+        t0,_=self.connect("team",0);t1,_=self.connect("team",1);t2,_=self.connect("team",2)
+        self.act(t0,"pick",value=1);admin.receive_json();t1.receive_json();t2.receive_json()
+        self.act(admin,"close");t0.receive_json();t1.receive_json();t2.receive_json()
+        opened=self.act(admin,"buzzopen",kind="keyword",duration=15)
+        for t in [t0,t1,t2]: t.receive_json()
+        for t in [t1,t2]: t.send_json({"action":"buzz","slot":opened["slot"]})
+        win=admin.receive_json()["buzz"]
+        self.assertEqual(len(win),1)
+        self.assertEqual(self.act(admin,"block")["blocked"],win)
+        new=self.act(admin,"buzzopen",kind="keyword",duration=15)
+        self.assertNotIn(win[0],new["eligible"])
+
+    def test_practice_submission_private_and_judging(self):
+        admin,_=self.connect("admin")
+        self.act(admin,"round",value=3)
+        t,_=self.connect("team",0); stage,_=self.connect("screen")
+        self.assertEqual(self.act(t,"pick",value=2)["duration"],180)
+        admin.receive_json();stage.receive_json()
+        self.assertEqual(self.act(t,"practice",text="Lời giải mẫu")["phase"],"closed")
+        self.assertEqual(admin.receive_json()["practice"]["0"]["text"],"Lời giải mẫu")
+        self.assertNotIn("Lời giải mẫu",json.dumps(stage.receive_json(),ensure_ascii=False))
+        self.assertEqual(self.act(admin,"judge",team=0,points=25)["scores"][0],25)
+        self.assertEqual(self.act(admin,"judge",team=0,points=25)["type"],"error")
+        self.assertEqual(self.act(admin,"undo")["scores"][0],0)
+
+    def test_signed_backup_restore_and_tamper_rejected(self):
+        admin,_=self.connect("admin")
+        self.act(admin,"score",team=2,points=40)
+        backup=self.act(admin,"export")["backup"]
+        self.act(admin,"undo")
+        bad=copy.deepcopy(backup);bad["state"]["scores"][0]=400
+        self.assertEqual(self.act(admin,"restore",backup=bad)["type"],"error")
+        self.assertEqual(self.act(admin,"restore",backup=backup)["scores"][2],40)
+        self.assertEqual(Arena().s["scores"][2],40)
+        self.assertEqual(len(list(self.file.parent.glob("state.json.previous-*"))),1)
+
+    def test_output_error_keeps_existing_state(self):
+        admin,_=self.connect("admin")
+        self.act(admin,"score",team=0,points=10)
+        with patch.object(self.a,"save",side_effect=OSError("simulated")):
+            self.assertEqual(self.act(admin,"score",team=0,points=90)["type"],"error")
+        self.assertEqual(self.a.s["scores"][0],10)
+        self.assertEqual(Arena().s["scores"][0],10)
+
+    def test_audio_stage_only_control_signal(self):
+        admin,_=self.connect("admin")
+        stage,_=self.connect("screen")
+        self.assertTrue(self.act(stage,"stage_ready",ready=True)["stage_ready"])
+        self.assertTrue(admin.receive_json()["stage_ready"])
+        self.act(admin,"audio",volume=65);stage.receive_json()
+        self.act(admin,"audio",cue="intro")
+        self.assertEqual(stage.receive_json()["audio"],{"mute":False,"volume":65,"seq":1,"cue":"intro"})
+
+    def test_rehearsal_44_and_no_competition_without_private_bank(self):
+        q=read_bank("questions.json")
+        self.assertEqual([len(q[k]) for k in "123"],[10,6,6])
+        self.assertEqual([len(q["reserve"][k]) for k in "123"],[10,6,6])
+        with patch.dict(os.environ,{"PKS_MODE":"competition"}):
+            with self.assertRaisesRegex(RuntimeError,"ngân hàng riêng"): Arena()
+
+    def test_sealed_competition_mode_and_full_round_one(self):
+        q=read_bank("questions.json")
+        for name,deck in (("Chính",q),("Dự phòng",q["reserve"])):
+            for r in "123":
+                for i,item in enumerate(deck[r]):
+                    item["text"]=f"{name} vòng {r}, câu kiểm thử riêng {i}."
+        private=self.file.parent/"sealed.json"
+        private.write_text(json.dumps(q),encoding="utf-8")
+        with patch.dict(os.environ,{"PKS_MODE":"competition","PKS_BANK_PATH":str(private)}):
+            a=Arena()
+            self.assertFalse(a.payload("screen",-1)["rehearsal"])
+            with self.assertRaises(ValueError): a.apply("admin",-1,{"action":"round","value":2})
+            for i in range(10):
+                a.apply("admin",-1,{"action":"open","duration":10})
+                a.apply("admin",-1,{"action":"close"})
+                self.assertNotIn("correct",a.payload("screen",-1)["question"])
+                a.apply("admin",-1,{"action":"reveal"})
+                if i<9: a.apply("admin",-1,{"action":"next"})
+            a.apply("admin",-1,{"action":"round","value":2})
+            self.assertEqual(a.s["round"],2)
+        private.write_text(Path("questions.json").read_text(encoding="utf-8"),encoding="utf-8")
+        with patch.dict(os.environ,{"PKS_MODE":"competition","PKS_BANK_PATH":str(private)}):
+            with self.assertRaisesRegex(RuntimeError,"không trùng"): Arena()
+
+    def test_live_lot_restored_frozen(self):
+        admin,_=self.connect("admin")
+        self.act(admin,"open",duration=20)
+        loaded=Arena()
+        self.assertEqual(loaded.s["phase"],"closed")
+        self.assertEqual(loaded.s["deadline"],0)
+        self.assertNotEqual(loaded.s["slot"],self.a.s["slot"])
+
+    def test_legacy_open_state_migrated_without_destructive_write(self):
+        raw='{"round":1,"index":2,"phase":"open","scores":[4,3,2,1,0,0]}'
+        self.file.write_text(raw,encoding="utf-8")
+        migrated=Arena()
+        self.assertEqual(migrated.s["scores"],[4,3,2,1,0,0])
+        self.assertEqual(migrated.s["phase"],"closed")
+        self.assertEqual(self.file.read_text(encoding="utf-8"),raw)
+
+
+if __name__=="__main__": unittest.main()
