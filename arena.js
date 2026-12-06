@@ -74,6 +74,7 @@ function render(){
     for(let i=0;i<6;i++)btn($('tiles'),s.tiles.includes(i)?'Mảnh '+(i+1)+' đã mở':s.used.includes(i)?'Đã chọn':'Ô '+(i+1),()=>send('pick',{value:i}),s.used.includes(i)||!team||s.team!==s.turn||s.phase!=='idle','tile');
     $('info').append(node('p','Đội đến lượt: '+(s.turn+1)));
   }
+  $('tiles').classList.toggle('photoTiles',stage&&!!s.obstacle);
   if(s.obstacle){
     const ob=s.obstacle;
     const actions={
@@ -86,6 +87,12 @@ function render(){
     if(team&&ob.step==='draw'&&s.team===ob.draw_turn)btn($('tiles'),'Bốc thăm hình',()=>send('ob_draw'));
     if(!['draw','complete'].includes(ob.step))for(let clue=0;clue<4;clue++){
       const opened=ob.opened.includes(clue);
+      if(stage&&ob.tiles?.[clue]){
+        const photo=node('img','','photoTile');
+        photo.src=ob.tiles[clue];photo.alt='Mảnh ảnh '+(clue+1);
+        $('tiles').append(photo);
+        continue;
+      }
       btn($('tiles'),opened?'Gợi ý '+(clue+1)+' đã mở':'Gợi ý '+(clue+1),
         ()=>send('ob_choose',{value:clue}),opened||!team||ob.step!=='choose'||s.team!==ob.owner,'tile');
     }
@@ -174,8 +181,9 @@ function render(){
     const n=s.main_count;
     if($('reserveTarget').options.length!==n)$('reserveTarget').replaceChildren(...Array.from({length:n},(_,i)=>new Option('Ô '+(i+1),i)));
     if($('reserveTarget').dataset.slot!==s.slot){$('reserveTarget').value=s.index;$('reserveTarget').dataset.slot=s.slot;}
-    if($('reserveChoice').dataset.round!==String(s.round)){
-      $('reserveChoice').replaceChildren(...s.reserve_titles.map((v,i)=>new Option((i+1)+'. '+v.slice(0,90),i)));$('reserveChoice').dataset.round=s.round;
+    const deckKey=JSON.stringify(s.reserve_titles);
+    if($('reserveChoice').dataset.deck!==deckKey){
+      $('reserveChoice').replaceChildren(...s.reserve_titles.map((v,i)=>new Option((i+1)+'. '+v.slice(0,90),i)));$('reserveChoice').dataset.deck=deckKey;
     }
     $('reserve').disabled=s.phase!=='idle'||s.bank!=='main';
     $('reserveStatus').textContent=s.reserve_index===null?'Ô đang hiển thị dùng câu chính.':'Ô đang hiển thị: dự phòng '+(s.reserve_index+1)+'.';
@@ -211,6 +219,16 @@ $('replaceRoundOne').onclick=()=>{
 $('undo').onclick=()=>send('undo');
 $('reserve').onclick=()=>send('reserve',{value:+$('reserveChoice').value,target:+$('reserveTarget').value});
 $('bank').onchange=()=>send('bank',{value:$('bank').value});
+$('importBank').onchange=async()=>{
+  const file=$('importBank').files[0];$('importBank').value='';
+  if(!file)return;
+  if(file.size>500000){error('Tệp nhập quá lớn.');return;}
+  if(!confirm('Nhập ngân hàng Vòng 1 và Vòng 3 sau khi kiểm tra?'))return;
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  let binary='';
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  send('import_bank',{filename:file.name,content:btoa(binary)});
+};
 $('restore').onchange=async()=>{
   const f=$('restore').files[0];$('restore').value='';if(!f)return;
   if(f.size>900000){error('Bản sao quá lớn.');return;}

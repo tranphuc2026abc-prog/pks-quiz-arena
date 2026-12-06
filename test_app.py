@@ -165,6 +165,8 @@ class TestArena(unittest.TestCase):
         visible = a.payload("team",owner)["question"]
         self.assertNotIn("correct",visible)
         self.assertNotIn("keyword",visible)
+        self.assertNotIn("tiles",a.payload("team",owner)["obstacle"])
+        self.assertEqual(a.payload("screen",-1)["obstacle"]["tiles"],{})
         ob("ob_start")
         self.assertEqual(a.s["duration"],15)
         ob("ob_judge",correct=False)
@@ -177,6 +179,7 @@ class TestArena(unittest.TestCase):
         ob("ob_judge",correct=True)
         self.assertEqual(a.s["scores"][guest],5)
         ob("ob_reveal")
+        self.assertEqual(list(a.payload("screen",-1)["obstacle"]["tiles"]),[1])
         ob("ob_keyword")
         ob("ob_buzz",other)
         ob("ob_judge",correct=False)
@@ -299,6 +302,21 @@ class TestArena(unittest.TestCase):
         self.assertEqual(a.s["scores"],[280]*6)
         for fmt in ("xlsx","csv","json"):
             self.assertTrue(a.export_results(fmt)["content"])
+
+    def test_import_export_template_and_bank_persists_without_leaking(self):
+        from base64 import b64encode
+        from bank_files import export_template
+        a=self.a
+        demo=read_bank("questions.rehearsal.json")
+        raw=b64encode(export_template(demo)).decode()
+        a.apply("admin",-1,dict(action="import_bank",filename="test.xlsx",content=raw))
+        a.save()
+        loaded=Arena()
+        self.assertEqual(loaded.question()["text"],demo["1"][0]["text"])
+        self.assertNotIn("bank_override",loaded.payload("team",0))
+        loaded.apply("admin",-1,{"action":"open"})
+        with self.assertRaises(ValueError):
+            loaded.apply("admin",-1,dict(action="import_bank",filename="test.xlsx",content=raw))
 
     def test_signed_backup_restore_and_tamper_rejected(self):
         admin,_=self.connect("admin")

@@ -20,6 +20,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from openpyxl import Workbook
 
+from bank_files import export_template, import_editable
 from obstacle import apply_obstacle, expire_obstacle, initial_obstacle
 from standings import next_tie, result_rows, score_groups, settle_tie
 
@@ -33,7 +34,10 @@ CUES = {"test", "intro", "win", "right", "wrong"}
 
 
 def read_bank(path):
-    q = json.loads(Path(path).read_text(encoding="utf-8"))
+    return validate_bank(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def validate_bank(q):
     for reserve, deck in enumerate((q, q["reserve"])):
         for rnd, n in COUNTS.items():
             allowed_counts = {n, 12} if reserve and rnd=="1" else {n}
@@ -62,7 +66,7 @@ def initial():
                 expired=False, bank="main", swaps={}, consumed=[], practice={}, marked=[], journal=[],
                 audio={"mute":False, "volume":35, "seq":0, "cue":None}, stage_ready=False,
                 keyword_revealed=False, paused_remaining=None, paused_phase=None, round_one_result=[], finale_stage=None, judging={},
-                finale_results={}, obstacle=None, final=None, round_scores=[[0]*6 for _ in ROUNDS])
+                finale_results={}, obstacle=None, final=None, round_scores=[[0]*6 for _ in ROUNDS], bank_override=None)
 
 
 def rank_correct_answers(answers, correct):
@@ -117,6 +121,19 @@ class Arena:
                        for pair in card["clues"]) for card in pack
             ):
                 raise ValueError("Cần sáu hình chính và ít nhất một hình dự phòng, mỗi hình có bốn gợi ý")
+            if not obstacle_path:
+                for index,card in enumerate(pack,start=1):
+                    file = BASE/"rehearsal_tiles"/f"{index}.json"
+                    card["tiles"] = json.loads(file.read_text(encoding="utf-8"))
+            for card in pack:
+                images = card.get("tiles",[])
+                if not isinstance(images,list) or images and (len(images)!=4 or any(
+                    not isinstance(tile,str) or len(tile)>130_000
+                    or not tile.startswith("data:image/jpeg;base64,") for tile in images
+                )):
+                    raise ValueError("Mỗi hình cần bốn mảnh JPEG hợp lệ")
+                if self.mode=="competition" and not images:
+                    raise ValueError("Bộ hình chính thức cần đủ bốn mảnh ảnh JPEG cho mỗi hình")
             self.obstacles = pack
             bank_json = json.dumps(pack,ensure_ascii=False,sort_keys=True).encode()
             self.fingerprint = hashlib.sha256(self.fingerprint.encode()+b":"+bank_json).hexdigest()
@@ -196,16 +213,46 @@ class Arena:
     def key(self):
         return f'{self.s["round"]}:{self.s["index"]}'
 
+    @property
+    def active_bank(self):
+        return self.s["bank_override"] or self.q
+
+    def set_editable_bank(self, message):
+        state = self.s
+        if state["round"]!=1 or state["index"]!=0 or state["opened"] or state["scores"]!=[0]*6 or state["swaps"]:
+            raise ValueError("Chỉ nhập câu hỏi trước khi bắt đầu")
+        editable = import_editable(message.get("filename"),message.get("content"))
+        candidate = copy.deepcopy(self.q)
+        for key in ("1","3"):
+            candidate[key] = editable["main"][key]
+            candidate["reserve"][key] = editable["reserve"][key]
+        validate_bank(candidate)
+        if len(candidate["reserve"]["1"])!=12:
+            raise ValueError("Bộ V3 cần đúng 12 câu Khởi động dự phòng")
+        keys = [item["text"].strip().casefold() for deck in (candidate,candidate["reserve"])
+                for key in ("1","3") for item in deck[key]]
+        if len(keys)!=len(set(keys)):
+            raise ValueError("Có câu hỏi trùng trong bộ chính và dự phòng")
+        if self.mode=="competition":
+            public = {item["text"].strip().casefold() for path in PUBLIC_BANKS
+                      for demo in (read_bank(path),) for deck in (demo,demo["reserve"])
+                      for key in ("1","3") for item in deck[key]}
+            if public.intersection(keys):
+                raise ValueError("Không dùng câu tổng duyệt trong chế độ chính thức")
+        state["bank_override"] = candidate
+        state["log"].append("Đã kiểm tra và nhập ngân hàng Vòng 1, Vòng 3")
+        self.new_slot()
+
     def question(self):
         s = self.s
         reserve = s["swaps"].get(self.key())
         if reserve is not None or s["bank"] == "reserve":
-            return self.q["reserve"][str(s["round"])][s["index"] if reserve is None else reserve]
-        return self.q[str(s["round"])][s["index"]]
+            return self.active_bank["reserve"][str(s["round"])][s["index"] if reserve is None else reserve]
+        return self.active_bank[str(s["round"])][s["index"]]
 
     def payload(self, role, team):
         s = self.s
-        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results","obstacle","final"}
+        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results","obstacle","final","bank_override"}
         d = {k:v for k,v in s.items() if k not in private}
         d.update(type="state", now=self.now(), role=role, team=team, rehearsal=self.mode!="competition",
                  finale_points={t:entry["points"] for t,entry in s["finale_results"].items()},
@@ -241,6 +288,10 @@ class Arena:
             d["obstacle"] = {key:obstacle[key] for key in ("step","image","clue","opened","winner")}
             d["obstacle"].update(owner=owner, draw_turn=next(iter(obstacle["draws"]),None))
             d["question"] = {}
+            tiles = card.get("tiles",[])
+            if role=="screen" and tiles and obstacle["step"] not in ("draw","complete"):
+                allowed = range(4) if obstacle["solution"] else obstacle["opened"]
+                d["obstacle"]["tiles"] = {i:tiles[i] for i in allowed}
             if clue is not None:
                 text, answer = card["clues"][clue]
                 d["question"]["text"] = text
@@ -269,7 +320,7 @@ class Arena:
             d["judging"] = s["judging"]
             d["judge_count"] = self.judge_count
             d["main_count"] = COUNTS[str(s["round"])]
-            d["reserve_titles"] = [x["text"] for x in self.q["reserve"][str(s["round"])]]
+            d["reserve_titles"] = [x["text"] for x in self.active_bank["reserve"][str(s["round"])]]
         return d
 
     def signed(self):
@@ -286,7 +337,7 @@ class Arena:
             raise ValueError("Bản sao không cùng ngân hàng hoặc chế độ")
         defaults = initial()
         state = data["state"]
-        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results", "obstacle", "final", "round_scores"}
+        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results", "obstacle", "final", "round_scores", "bank_override"}
         if not isinstance(state, dict) or set(defaults)-added-set(state) or set(state)-set(defaults):
             raise ValueError("Cấu trúc bản sao không đúng")
         return {**defaults, **state}
@@ -508,6 +559,8 @@ class Arena:
             elif "volume" in m:
                 audio["volume"]=number(m["volume"],0,100)
             else: raise ValueError("Thiếu lệnh âm thanh")
+        elif a=="import_bank":
+            self.set_editable_bank(m)
         elif a=="rank_final" and s["round"]==3 and len(s["finale_results"])==6:
             groups = score_groups(s["scores"])
             eligible = next_tie(groups)
@@ -535,7 +588,7 @@ class Arena:
                 raise ValueError("Chỉ đổi toàn bộ ngân hàng trước khi bắt đầu")
             s["bank"]=value
         elif a=="reserve":
-            index=number(m.get("value"),0,len(self.q["reserve"][str(s["round"])])-1)
+            index=number(m.get("value"),0,len(self.active_bank["reserve"][str(s["round"])])-1)
             target=number(m.get("target",s["index"]),0,COUNTS[str(s["round"])]-1)
             key=f'{s["round"]}:{index}'
             if s["opened"] or s["phase"]!="idle" or s["bank"]!="main" or key in s["consumed"] or (s["round"]!=1 and target in s["used"]) or (s["round"]==1 and target<s["index"]) or f'{s["round"]}:{target}' in s["swaps"]:
@@ -548,7 +601,7 @@ class Arena:
                 raise ValueError("Đội này đã nộp bài")
             s["turn"]=t
         elif a=="replace_round_one" and s["round"]==1 and s["phase"]=="closed":
-            index = number(m.get("value"),0,len(self.q["reserve"]["1"])-1)
+            index = number(m.get("value"),0,len(self.active_bank["reserve"]["1"])-1)
             reason = m.get("reason")
             key = f"1:{index}"
             if s["bank"]!="main" or key in s["consumed"]:
@@ -701,7 +754,7 @@ def health():
 
 @app.get("/")
 def home():
-    return FileResponse(BASE/"index.html", headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
+    return FileResponse(BASE/"index.html", headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
 
 
 @app.get("/arena.js")
@@ -803,7 +856,11 @@ async def socket(ws:WebSocket):
                         try: arena.save()
                         except OSError: app.state.storage_fault=True
                         arena.publish()
-                    if a=="export_results" and role=="admin":
+                    if a=="bank_template" and role=="admin":
+                        demo = read_bank(BASE/"questions.rehearsal.json")
+                        content=base64.b64encode(export_template(demo)).decode()
+                        reply=json.dumps(dict(type="results_file",name="PKS-Mau-nhap-V1-V3.xlsx",content=content))
+                    elif a=="export_results" and role=="admin":
                         reply=json.dumps(arena.export_results(m.get("format")))
                     elif a=="export" and role=="admin":
                         reply={"type":"backup","backup":arena.signed()}

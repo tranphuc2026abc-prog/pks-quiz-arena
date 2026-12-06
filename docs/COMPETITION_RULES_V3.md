@@ -17,7 +17,7 @@ Nguồn nghiệp vụ là bản dự thảo điều chỉnh đính kèm, gồm b
 - Sau công bố gợi ý, mở quyền đoán từ khóa 5 giây. Đội giành quyền có 10 giây trả lời. Sai hoặc hết giờ làm mất quyền đoán ở hình hiện tại. Mở lại cho các đội còn đủ điều kiện. Nếu không có đội đăng ký thì chuyển gợi ý.
 - Điểm từ khóa đội chủ là 90, 60, 40, 20. Điểm đội khác là 45, 30, 20, 10. Giải đúng kết thúc hình ngay. Sau bốn gợi ý chưa có đội đúng, MC công bố từ khóa. Mỗi đội giải đúng tối đa hai từ khóa của đội khác và vẫn được cướp gợi ý sau khi đủ hai. Tổng điểm vòng không giới hạn. Điểm trên hình của chính đội tối đa 100.
 - Nếu không xác định được đội giành quyền đầu tiên, BGK cho các đội liên quan giành quyền lại. Nếu từ khóa lộ, hủy điểm của cả hình và dùng hình dự phòng.
-- Nhánh V3 đã lưu tiến trình riêng cho mỗi hình và có thể đảo điểm khi hủy hình. Bộ dữ liệu thử có sáu bộ gợi ý chính và một bộ dự phòng. Giao diện vẫn dùng thẻ gợi ý, cần bổ sung ảnh minh họa và mở ảnh từng mảnh.
+- Nhánh V3 đã lưu tiến trình riêng cho mỗi hình và có thể đảo điểm khi hủy hình. Bộ dữ liệu thử có sáu bộ gợi ý chính và một bộ dự phòng. Sáu hình chính và một hình dự phòng có ảnh minh họa tổng duyệt. Máy chủ gửi từng mảnh đã mở tới riêng màn hình sân khấu.
 
 ## Về đích và xếp hạng
 
