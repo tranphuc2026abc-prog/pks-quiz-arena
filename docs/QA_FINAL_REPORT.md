@@ -5,6 +5,7 @@ Bản trực tuyến được xác minh ở commit `f933b48be0ba8c91d5ceacccbffa
 - 22 ca kiểm thử máy chủ chạy đạt, gồm mô phỏng đủ ba vòng, sáu đội đồng điểm, xử lý lần đồng dấu thời gian và xuất ba định dạng.
 - GitHub Actions chạy đạt kiểm thử TCP/WebSocket và tám phiên Chromium. Xem [kết quả CI](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47605828688).
 - Kiểm tra trên Render kết nối cùng lúc 11 vai trò, kiểm chứng khóa đáp án, thời gian 15 giây, thang 10–5, quyền nhận mảnh ảnh và lấy mẫu Excel. Đưa phiên tổng duyệt trở lại màn hình chờ sau kiểm tra.
+- Trên Render, kiểm tra một đội bốc thăm kín, chờ đủ 120 giây, mở đồng hồ trình bày 180 giây, kết thúc trình bày sớm và nhận đủ ba phiếu giám khảo. Điểm chỉ hiện sau lệnh công bố. Đã khôi phục màn hình chờ.
 - Kiểm tra trình khởi động LAN trên Linux qua loopback. Kiểm tra trên địa chỉ IPv4 ngoài loopback trong môi trường này không kết nối được. Chưa kiểm thử trên Windows và mạng tại trường.
 
 ## Phần cần nghiệm thu thêm
