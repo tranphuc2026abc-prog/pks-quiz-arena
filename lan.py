@@ -13,12 +13,13 @@ parser.add_argument("--init",action="store_true")
 parser.add_argument("--port",type=int,default=8000)
 parser.add_argument("--host",default="127.0.0.1")
 args=parser.parse_args()
-allowed={"PKS_ADMIN_PIN","PKS_STAGE_CODE","PKS_TEAM_CODES","PKS_BACKUP_KEY","PKS_MODE","PKS_BANK_PATH","PKS_STATE_PATH"}
+allowed={"PKS_ADMIN_PIN","PKS_STAGE_CODE","PKS_TEAM_CODES","PKS_BACKUP_KEY","PKS_MODE","PKS_BANK_PATH","PKS_STATE_PATH","PKS_JUDGE_CODES","PKS_JUDGE_COUNT"}
 if args.init:
     args.config.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     params={
         "PKS_ADMIN_PIN":secrets.token_urlsafe(14),"PKS_STAGE_CODE":secrets.token_urlsafe(12),
         "PKS_TEAM_CODES":",".join(secrets.token_urlsafe(9) for _ in range(6)),
+        "PKS_JUDGE_CODES":",".join(secrets.token_urlsafe(9) for _ in range(3)),
         "PKS_BACKUP_KEY":secrets.token_urlsafe(40),"PKS_MODE":"rehearsal",
         "PKS_BANK_PATH":str(Path(__file__).resolve().with_name("questions.rehearsal.json")),
         "PKS_STATE_PATH":str(args.config.resolve().with_suffix(".state.json")),

@@ -9,6 +9,7 @@ import secrets
 import time
 from collections import deque
 from contextlib import asynccontextmanager, suppress
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,7 +54,8 @@ def initial():
                 kind="question", duration=20, slot=secrets.token_hex(8), opened=False,
                 expired=False, bank="main", swaps={}, consumed=[], practice={}, marked=[], journal=[],
                 audio={"mute":False, "volume":35, "seq":0, "cue":None}, stage_ready=False,
-                keyword_revealed=False, paused_remaining=None, paused_phase=None, round_one_result=[])
+                keyword_revealed=False, paused_remaining=None, paused_phase=None, round_one_result=[], finale_stage=None, judging={},
+                finale_results={})
 
 
 def rank_correct_answers(answers, correct):
@@ -95,11 +97,16 @@ class Arena:
         self.pin = os.getenv("PKS_ADMIN_PIN", "")
         self.stage_code = os.getenv("PKS_STAGE_CODE", "")
         self.codes = [x.strip() for x in os.getenv("PKS_TEAM_CODES", "").split(",")]
-        credentials = [self.pin, self.stage_code, *self.codes]
-        if (len(self.codes) != 6 or len(set(credentials)) != 8
+        judges = os.getenv("PKS_JUDGE_CODES", "")
+        self.judge_codes = [value.strip() for value in judges.split(",")] if judges else []
+        self.judge_count = int(os.getenv("PKS_JUDGE_COUNT", str(len(self.judge_codes) or 3)))
+        if not 1 <= self.judge_count <= 15 or self.judge_codes and len(self.judge_codes)!=self.judge_count:
+            raise RuntimeError("Số giám khảo phải từ 1 đến 15 và khớp danh sách mã")
+        credentials = [self.pin, self.stage_code, *self.codes, *self.judge_codes]
+        if (len(self.codes) != 6 or len(set(credentials)) != len(credentials)
                 or any(not 6 <= len(x) <= 128 for x in credentials)
                 or {self.pin, *self.codes} & {"246810", "1011", "2022", "3033", "4044", "5055", "6066"}):
-            raise RuntimeError("Cần 8 mã truy cập riêng, mỗi mã từ 6 ký tự, không dùng mã mẫu cũ")
+            raise RuntimeError("Cần mã truy cập riêng, mỗi mã từ 6 ký tự, không dùng mã mẫu cũ")
         self.secret = os.getenv("PKS_BACKUP_KEY", "").encode()
         if len(self.secret) < 32:
             raise RuntimeError("PKS_BACKUP_KEY phải có ít nhất 32 ký tự")
@@ -156,9 +163,10 @@ class Arena:
 
     def payload(self, role, team):
         s = self.s
-        private = {"answers","log","practice","journal","swaps","consumed","marked"}
+        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results"}
         d = {k:v for k,v in s.items() if k not in private}
         d.update(type="state", now=self.now(), role=role, team=team, rehearsal=self.mode!="competition",
+                 finale_points={t:entry["points"] for t,entry in s["finale_results"].items()},
                  submitted=list(s["answers"]), practice_submitted=list(s["practice"]),
                  mine=s["answers"].get(str(team)) if role=="team" else None)
         if d["mine"]:
@@ -166,7 +174,17 @@ class Arena:
         d["my_practice"] = s["practice"].get(str(team)) if role=="team" else None
         q = self.question()
         d["question"] = {k:q[k] for k in ("text","options") if k in q} if role=="admin" or s["opened"] else {}
-        if role == "admin" or s["revealed"]:
+        if s["round"]==3:
+            can_view = role in ("admin","judge") or (role=="team" and team==s["turn"]) or (
+                role=="screen" and s["finale_stage"] in ("present", "scoring", "published")
+            )
+            if not s["opened"] or not can_view:
+                d["question"] = {}
+            elif role=="judge":
+                d["question"]["guide"] = q["guide"]
+            if role=="judge":
+                d["my_ballot"] = s["judging"].get(str(team))
+        if role == "admin" or s["revealed"] and s["round"]!=3:
             for key in ("correct","guide"):
                 if key in q:
                     d["question"][key] = q[key]
@@ -174,7 +192,10 @@ class Arena:
             d["question"]["keyword"] = self.q["2"][0]["keyword"]
         if role == "admin":
             d.update(answers=s["answers"], practice=s["practice"], log=s["log"][-30:],
-                     reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and not s["journal"][-1][0].startswith("Chấm câu "))
+                     reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and not s["journal"][-1][0].startswith(("Chấm câu ","Về đích đội ")))
+            d["finale_results"] = s["finale_results"]
+            d["judging"] = s["judging"]
+            d["judge_count"] = self.judge_count
             d["main_count"] = COUNTS[str(s["round"])]
             d["reserve_titles"] = [x["text"] for x in self.q["reserve"][str(s["round"])]]
         return d
@@ -193,7 +214,7 @@ class Arena:
             raise ValueError("Bản sao không cùng ngân hàng hoặc chế độ")
         defaults = initial()
         state = data["state"]
-        added = {"paused_remaining", "paused_phase", "round_one_result"}
+        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results"}
         if not isinstance(state, dict) or set(defaults)-added-set(state) or set(state)-set(defaults):
             raise ValueError("Cấu trúc bản sao không đúng")
         return {**defaults, **state}
@@ -218,7 +239,7 @@ class Arena:
         self.s["journal"].append((message, deltas))
         self.s["log"].append(message)
         for t,p in deltas:
-            self.s["scores"][t] += p
+            self.s["scores"][t] = round(self.s["scores"][t]+p,1)
 
     def new_slot(self):
         self.due = 0
@@ -230,12 +251,32 @@ class Arena:
         if self.due and time.monotonic()>=self.due:
             self.due=0
             self.s.update(phase="closed", expired=True)
+            if self.s["round"]==3:
+                phase = self.s["finale_stage"]
+                if phase in ("prepare","present"):
+                    self.s["finale_stage"] = "ready" if phase=="prepare" else "scoring"
             return True
         return False
+
+    def ballot(self, judge, message):
+        state = self.s
+        key = str(judge)
+        if state["finale_stage"]!="scoring" or key in state["judging"] or message.get("slot")!=state["slot"]:
+            raise ValueError("Chưa đến lượt chấm hoặc phiếu đã được ghi nhận")
+        values = message.get("criteria")
+        if not isinstance(values,list) or len(values)!=3:
+            raise ValueError("Cần đủ ba tiêu chí chấm điểm")
+        state["judging"][key] = [number(value,0,limit)
+                                 for value,limit in zip(values,(40,30,30))]
 
     def apply(self, role, team, m, received_ns=None):
         s = self.s
         a = m.get("action")
+        if role=="judge":
+            if a!="ballot":
+                raise ValueError("Giám khảo chỉ có quyền nộp phiếu")
+            self.ballot(team,m)
+            return True
         if a=="ping":
             return False
         if role=="screen":
@@ -250,12 +291,18 @@ class Arena:
             if self.due and time.monotonic() >= self.due:
                 raise ValueError("Đã hết thời gian")
             if a=="pick" and s["round"] in (2,3) and s["phase"]=="idle" and team==s["turn"]:
-                i = number(m.get("value"),0,5)
-                if i in s["used"]:
-                    raise ValueError("Ô đã được chọn")
+                if s["round"]==3:
+                    if str(team) in s["finale_results"]:
+                        raise ValueError("Đội đã hoàn thành vòng Về đích")
+                    i = secrets.choice([item for item in TEAMS if item not in s["used"]])
+                    s["finale_stage"] = "prepare"
+                else:
+                    i = number(m.get("value"),0,5)
+                    if i in s["used"]:
+                        raise ValueError("Ô đã được chọn")
                 s.update(index=i, phase="open", eligible=[team], opened=True)
                 s["used"].append(i)
-                self.deadline(180 if s["round"]==3 else 30)
+                self.deadline(120 if s["round"]==3 else 30)
             elif a=="answer" and s["round"]==1 and s["phase"]=="open" and t not in s["answers"] and m.get("value") in tuple("ABCD"):
                 received_ns = self.receipt_time() if received_ns is None else received_ns
                 elapsed = ROUND_ONE_SECONDS - (self.due-time.monotonic())
@@ -266,13 +313,6 @@ class Arena:
                     s.update(phase="closed", deadline=0)
             elif a=="buzz" and s["phase"]=="buzz" and team in s["eligible"] and not s["buzz"]:
                 s["buzz"].append(team)
-                s.update(phase="closed",deadline=0)
-                self.due=0
-            elif a=="practice" and s["round"]==3 and s["phase"]=="open" and team==s["turn"] and t not in s["practice"]:
-                value=m.get("text")
-                if not isinstance(value,str) or not 1<=len(value.strip())<=8000:
-                    raise ValueError("Bài nộp phải từ 1 đến 8.000 ký tự")
-                s["practice"][t]={"text":value.strip(),"index":s["index"],"seconds":round(max(0,s["duration"]-(self.due-time.monotonic())),3)}
                 s.update(phase="closed",deadline=0)
                 self.due=0
             else:
@@ -301,7 +341,7 @@ class Arena:
                 raise ValueError("Chưa hoàn tất vòng trước hoặc vòng đã khóa")
             if self.mode!="competition" and s["phase"] in ("open","buzz"):
                 raise ValueError("Đóng lượt hiện hành trước khi chuyển vòng")
-            s.update(round=r,index=0,turn=0,tiles=[],used=[],blocked=[],keyword_revealed=False)
+            s.update(round=r,index=0,turn=0,tiles=[],used=[],blocked=[],keyword_revealed=False,finale_stage=None,judging={})
             self.new_slot()
         elif a=="bank":
             value=m.get("value")
@@ -318,7 +358,7 @@ class Arena:
             s["consumed"].append(key)
         elif a=="turn" and s["phase"]=="idle" and s["round"]!=1:
             t=number(m.get("value"),0,5)
-            if s["round"]==3 and str(t) in s["practice"]:
+            if s["round"]==3 and str(t) in s["finale_results"]:
                 raise ValueError("Đội này đã nộp bài")
             s["turn"]=t
         elif a=="replace_round_one" and s["round"]==1 and s["phase"]=="closed":
@@ -350,7 +390,7 @@ class Arena:
             self.deadline(ROUND_ONE_SECONDS)
         elif a=="pause" and s["phase"] in ("open","buzz"):
             self.pause()
-        elif a=="close" and s["round"]!=1 and s["phase"] in ("open","buzz"):
+        elif a=="close" and s["round"]==2 and s["phase"] in ("open","buzz"):
             self.due=0
             s.update(phase="closed", deadline=0)
         elif a=="resume" and s["phase"]=="closed" and s["paused_remaining"] is not None:
@@ -358,7 +398,27 @@ class Arena:
             s.update(phase=s["paused_phase"],
                      paused_remaining=None, paused_phase=None, deadline=self.now()+remaining)
             self.due = time.monotonic()+remaining
-        elif a=="reveal" and s["opened"] and s["phase"]=="closed" and not s["revealed"]:
+        elif a=="present" and s["round"]==3 and s["finale_stage"]=="ready":
+            s.update(phase="open", finale_stage="present")
+            self.deadline(180)
+        elif a=="finish_present" and s["round"]==3 and s["finale_stage"]=="present":
+            self.due=0
+            s.update(deadline=0, phase="closed", finale_stage="scoring")
+        elif a=="ballot" and s["round"]==3:
+            judge = number(m.get("judge"),0,self.judge_count-1)
+            self.ballot(judge,m)
+        elif a=="publish_finale" and s["round"]==3 and s["finale_stage"]=="scoring":
+            if len(s["judging"])!=self.judge_count:
+                raise ValueError("Chưa đủ phiếu chấm")
+            total = sum(sum(ballot) for ballot in s["judging"].values())
+            average = (Decimal(total)/self.judge_count).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            t = s["turn"]
+            s["finale_results"][str(t)] = {
+                "points":float(average), "question":self.question()["text"], "ballots":copy.deepcopy(s["judging"])
+            }
+            self.record(f"Về đích đội {t+1}", [[t,float(average)]])
+            s["finale_stage"] = "published"
+        elif a=="reveal" and s["round"]!=3 and s["opened"] and s["phase"]=="closed" and not s["revealed"]:
             if s["round"]==1 and s["paused_remaining"] is not None:
                 raise ValueError("Tiếp tục đồng hồ trước khi công bố điểm")
             s["revealed"]=True
@@ -374,7 +434,13 @@ class Arena:
                 s["index"]+=1
             else:
                 if len(s["used"])>=6: raise ValueError("Đã hết ô của vòng")
-                s["turn"]=(s["turn"]+1)%6
+                if s["round"]==3:
+                    if s["finale_stage"]!="published":
+                        raise ValueError("Cần công bố điểm đội hiện tại")
+                    s["turn"]=next(t for t in TEAMS if str(t) not in s["finale_results"])
+                    s.update(finale_stage=None,judging={})
+                else:
+                    s["turn"]=(s["turn"]+1)%6
                 s["index"]=next(i for i in TEAMS if i not in s["used"])
             self.new_slot()
         elif a=="buzzopen" and s["round"]==2 and s["opened"] and s["phase"]=="closed":
@@ -395,14 +461,8 @@ class Arena:
             t=number(m.get("team"),0,5)
             p=number(m.get("points"),-1000,1000)
             self.record(f'Đội {t+1}: {p:+d} điểm',[[t,p]])
-        elif a=="judge" and s["round"]==3 and s["phase"]=="closed":
-            t=number(m.get("team"),0,5)
-            if str(t) not in s["practice"] or t in s["marked"]: raise ValueError("Chưa nộp hoặc đã chấm")
-            p=number(m.get("points"),0,1000)
-            s["marked"].append(t)
-            self.record(f'Thực hành đội {t+1}: +{p} điểm',[[t,p]])
         elif a=="undo" and s["phase"] not in ("open","buzz") and s["journal"]:
-            if s["journal"][-1][0].startswith("Chấm câu "):
+            if s["journal"][-1][0].startswith(("Chấm câu ","Về đích đội ")):
                 raise ValueError("Dùng chức năng hủy và thay câu để đảo điểm vòng 1")
             label,d=s["journal"].pop()
             for t,p in d: s["scores"][t]-=p
@@ -494,9 +554,14 @@ async def socket(ws:WebSocket):
         cred=json.loads(raw)
         if not isinstance(cred,dict): raise ValueError("Lệnh không hợp lệ")
         role=cred.get("role")
-        team=cred.get("team") if role=="team" else -1
+        team=cred.get("team") if role in ("team","judge") else -1
         code=cred.get("code","")
-        expected=arena.pin if role=="admin" else arena.stage_code if role=="screen" else arena.codes[team] if type(team) is int and team in TEAMS and role=="team" else None
+        if not isinstance(role,str):
+            raise ValueError("Vai trò không hợp lệ")
+        expected = {"admin":arena.pin, "screen":arena.stage_code}.get(role)
+        role_codes = {"team":arena.codes, "judge":arena.judge_codes}.get(role, ())
+        if type(team) is int and 0 <= team < len(role_codes):
+            expected = role_codes[team]
         if expected is None or not isinstance(code,str) or not hmac.compare_digest(code.encode(),expected.encode()):
             exp,n=arena.failures.get(ip,(now+60,0))
             arena.failures[ip]=(exp,n+1)

@@ -13,7 +13,8 @@ from app import Arena, app, read_bank, rank_correct_answers
 
 CONFIG={"PKS_ADMIN_PIN":"qa_admin_9a","PKS_STAGE_CODE":"qa_stage_b3",
         "PKS_TEAM_CODES":",".join(f"qa_team_{t}_7" for t in range(6)),
-        "PKS_BACKUP_KEY":"qa_key_do_not_use_in_production_F5","PKS_MODE":"rehearsal"}
+        "PKS_BACKUP_KEY":"qa_key_do_not_use_in_production_F5","PKS_MODE":"rehearsal",
+        "PKS_JUDGE_CODES":"qa_judge_0,qa_judge_1,qa_judge_2","PKS_JUDGE_COUNT":"3"}
 HEADERS={"Origin":"http://testserver"}
 
 
@@ -162,18 +163,47 @@ class TestArena(unittest.TestCase):
         new=self.act(admin,"buzzopen",kind="keyword",duration=15)
         self.assertNotIn(win[0],new["eligible"])
 
-    def test_practice_submission_private_and_judging(self):
-        admin,_=self.connect("admin")
-        self.act(admin,"round",value=3)
-        t,_=self.connect("team",0); stage,_=self.connect("screen")
-        self.assertEqual(self.act(t,"pick",value=2)["duration"],180)
-        admin.receive_json();stage.receive_json()
-        self.assertEqual(self.act(t,"practice",text="Lời giải mẫu")["phase"],"closed")
-        self.assertEqual(admin.receive_json()["practice"]["0"]["text"],"Lời giải mẫu")
-        self.assertNotIn("Lời giải mẫu",json.dumps(stage.receive_json(),ensure_ascii=False))
-        self.assertEqual(self.act(admin,"judge",team=0,points=25)["scores"][0],25)
-        self.assertEqual(self.act(admin,"judge",team=0,points=25)["type"],"error")
-        self.assertEqual(self.act(admin,"undo")["scores"][0],0)
+    def test_judge_socket_uses_distinct_credentials_and_cannot_control(self):
+        _,bad=self.connect("judge",0,code=CONFIG["PKS_ADMIN_PIN"])
+        self.assertTrue(bad["fatal"])
+        judge,state=self.connect("judge",0,code="qa_judge_0")
+        self.assertEqual(state["role"],"judge")
+        self.assertEqual(self.act(judge,"round",value=3)["type"],"error")
+        self.assertEqual(self.act(judge,"ballot",criteria=[40,30,30])["type"],"error")
+
+    def test_finale_timers_privacy_independent_ballots_and_publish(self):
+        a = self.a
+        a.apply("admin",-1,{"action":"round","value":3})
+        a.apply("team",0,{"action":"pick","slot":a.s["slot"]})
+        self.assertEqual(a.s["duration"],120)
+        self.assertEqual(a.payload("team",1)["question"],{})
+        self.assertEqual(a.payload("screen",-1)["question"],{})
+        self.assertNotIn("guide",a.payload("team",0)["question"])
+        with self.assertRaises(ValueError):
+            a.apply("admin",-1,{"action":"present"})
+        a.due=time.monotonic()-1
+        a.expire()
+        a.apply("admin",-1,{"action":"present"})
+        self.assertEqual(a.s["duration"],180)
+        self.assertIn("text",a.payload("screen",-1)["question"])
+        self.assertIn("guide",a.payload("judge",0)["question"])
+        self.assertEqual(a.payload("team",1)["question"],{})
+        a.due=time.monotonic()-1
+        a.expire()
+        for role,judge,criteria in [("judge",0,[40,30,30]),("admin",1,[39,29,29]),("judge",2,[35,27,28])]:
+            a.apply(role,judge,{"action":"ballot","judge":judge,"criteria":criteria,"slot":a.s["slot"]})
+        with self.assertRaises(ValueError):
+            a.apply("judge",0,{"action":"ballot","criteria":[40,30,30],"slot":a.s["slot"]})
+        self.assertEqual(a.payload("screen",-1)["finale_points"],{})
+        self.assertNotIn("judging",a.payload("screen",-1))
+        a.apply("admin",-1,{"action":"publish_finale"})
+        self.assertEqual(a.payload("screen",-1)["finale_points"],{"0":95.7})
+        with self.assertRaises(ValueError):
+            a.apply("admin",-1,{"action":"publish_finale"})
+        previous=a.s["index"]
+        a.apply("admin",-1,{"action":"next"})
+        a.apply("team",1,{"action":"pick","slot":a.s["slot"]})
+        self.assertNotEqual(a.s["index"],previous)
 
     def test_signed_backup_restore_and_tamper_rejected(self):
         admin,_=self.connect("admin")

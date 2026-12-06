@@ -96,23 +96,19 @@ async def main():
                     print("PASS 5 đội tranh chuông đồng thời, đúng một đội thắng, 8 màn hình đồng bộ",flush=True)
 
                     await admin.locator('[data-round="3"]').click()
-                    await teams[0].get_by_role("button",name="Ô 1",exact=True).click()
-                    await teams[0].locator("#practiceText").fill("Bài mô phỏng của đội 1")
-                    teams[0].once("dialog",lambda d:d.accept())
-                    await teams[0].locator("#submitPractice").click()
-                    await expect(teams[0].locator("#info")).to_contain_text("Đã ghi nhận bài thực hành")
-                    await expect(admin.locator("#info")).to_contain_text("Bài mô phỏng của đội 1")
-                    assert await stage.get_by_text("Bài mô phỏng của đội 1").count()==0
-                    await admin.locator("#points").fill("25")
-                    await admin.locator("#judge").click()
-                    await expect(stage.locator("#scores .score").first).to_contain_text(f"{points[0]+25} điểm")
-                    await admin.locator("#undo").click()
-                    await expect(stage.locator("#scores .score").first).to_contain_text(f"{points[0]} điểm")
+                    await teams[0].get_by_role("button",name="Bốc thăm tình huống").click()
+                    await expect(teams[0].locator("#info")).to_contain_text("Hội ý")
+                    await expect(teams[0].locator("#question")).not_to_contain_text("Chờ")
+                    await expect(teams[1].locator("#question")).to_contain_text("Chờ")
+                    await expect(stage.locator("#question")).to_contain_text("Chờ")
+                    await expect(admin.locator("#present")).to_be_disabled()
+                    await admin.locator('[data-action="pause"]').click()
+                    await expect(teams[0].locator("#info")).to_contain_text("Đang tạm dừng")
                     async with admin.expect_download() as dl:
                         await admin.locator('[data-action="export"]').click()
                     f=await dl.value
                     assert f.suggested_filename.startswith("pks-backup-")
-                    print("PASS nộp thực hành → chấm → hoàn tác → tải bản sao",flush=True)
+                    print("PASS bốc thăm kín → hội ý → tạm dừng → tải bản sao",flush=True)
                     assert not console_errors,console_errors
                     await b.close()
             finally:

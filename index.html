@@ -7,19 +7,27 @@
 <main>
 <p id="status" aria-live="polite"></p><p id="message" class="notice" role="alert" hidden></p>
 <form id="login" class="panel"><h2>Đăng nhập cuộc thi</h2>
-<select id="role" aria-label="Vai trò"><option value="team">Đội thi</option><option value="admin">Điều hành / giám khảo</option><option value="screen">Màn hình sân khấu</option></select>
+<select id="role" aria-label="Vai trò"><option value="team">Đội thi</option><option value="admin">Điều hành</option><option value="judge">Giám khảo</option><option value="screen">Màn hình sân khấu</option></select>
 <select id="team" aria-label="Đội thi"></select><input id="code" type="password" placeholder="Mã truy cập" autocomplete="off" aria-label="Mã truy cập" required>
 <button id="join">Kết nối</button></form>
 <p id="rehearsal" class="notice" hidden>BẢN TỔNG DUYỆT • Không dùng bộ câu hỏi này cho thi chính thức.</p>
 <section id="game" hidden>
 <div class="grid" id="scores"></div>
 <div class="panel"><h2 id="round"></h2><div id="timer"></div><div id="question"></div><div id="options" class="grid"></div><div id="tiles" class="grid"></div><div id="buzz" class="big"></div><div id="info"></div></div>
-<div id="practiceBox" class="panel" hidden><label for="practiceText">Bài làm thực hành (văn bản)</label><textarea id="practiceText" maxlength="8000"></textarea><button id="submitPractice">Nộp bài</button></div>
+<form id="ballot" class="panel" hidden>
+<h2>Phiếu chấm Về đích</h2>
+<label id="ballotJudgeLabel">Giám khảo <select id="ballotJudge"></select></label>
+<label>Đúng trọng tâm <input id="criterion1" type="number" min="0" max="40" step="1" required></label>
+<label>Ứng xử phù hợp <input id="criterion2" type="number" min="0" max="30" step="1" required></label>
+<label>Trình bày <input id="criterion3" type="number" min="0" max="30" step="1" required></label>
+<button type="submit">Xác nhận phiếu</button>
+</form>
 <section id="stagePanel" class="panel" hidden><button id="enableAudio">Kích hoạt loa sân khấu</button><button id="fullscreen">Toàn màn hình</button><span id="localAudio"></span></section>
 <section id="admin" class="panel" hidden><h2>Điều hành</h2>
 <div><button data-round="1">Khởi động</button><button data-round="2">Mảnh ghép</button><button data-round="3">Về đích</button></div>
 <label>Đội đến lượt <select id="turn"></select></label> <label>Giây <input id="duration" type="number" value="20" min="1" max="600"></label>
-<button id="preview" data-action="preview">Chiếu câu để MC đọc</button><button id="open">Phát hiệu lệnh · 15 giây</button><button id="resume">Tiếp tục đồng hồ</button><button data-action="pause">Tạm dừng</button><button data-action="close" id="closeLegacy">Đóng lượt vòng 2 / 3</button><button data-action="reveal">Công bố đáp án</button><button data-action="next">Câu tiếp</button>
+<button id="preview" data-action="preview">Chiếu câu để MC đọc</button><button id="open">Phát hiệu lệnh · 15 giây</button><button id="resume">Tiếp tục đồng hồ</button><button data-action="pause">Tạm dừng</button><button data-action="close" id="closeLegacy">Đóng lượt vòng 2</button><button data-action="reveal">Công bố đáp án</button><button data-action="next">Câu tiếp</button>
+<div id="finaleControls" hidden><button id="present" data-action="present">Bắt đầu trình bày</button><button id="finishPresent" data-action="finish_present">Kết thúc trình bày</button><button id="publishFinale" data-action="publish_finale">Công bố điểm Về đích</button></div>
 <div><button id="buzzQuestion">Mở chuông trả lời</button><button id="buzzKeyword">Mở chuông từ khóa</button><button data-action="tile">Mở mảnh ghép</button>
 <button data-action="block">Khóa quyền đoán của đội bấm chuông</button><button data-action="keyword_reveal">Công bố từ khóa</button></div>
 <details><summary>Ngân hàng dự phòng</summary><label>Bộ đề <select id="bank"><option value="main">Chính</option><option value="reserve">Dự phòng</option></select></label>
@@ -29,6 +37,6 @@
 <button data-cue="test">Thử loa</button><button data-cue="intro">Khai mạc</button><button data-cue="win">Chiến thắng</button>
 <button data-cue="right">Trả lời đúng</button><button data-cue="wrong">Trả lời sai</button></details>
 <details open><summary>Chấm điểm và dữ liệu</summary><label>Đội <select id="scTeam"></select></label> <label>Điểm <input id="points" type="number" value="10" min="-1000" max="1000"></label>
-<button id="score">Ghi điểm</button><button id="judge">Chấm thực hành</button><button id="undo">Hoàn tác điểm gần nhất</button>
+<button id="score">Ghi điểm</button><button id="undo">Hoàn tác điểm gần nhất</button>
 <button id="replaceRoundOne">Hủy và thay câu vòng 1</button><button data-action="export">Tải bản sao kết quả</button><label>Phục hồi từ bản sao <input id="restore" type="file" accept="application/json,.json"></label><pre id="log"></pre></details>
 </section></section></main><script src="/arena.js"></script></body></html>

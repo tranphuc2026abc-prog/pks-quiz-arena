@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 for(const id of ['team','turn','scTeam']) for(let i=0;i<6;i++) $(id).add(new Option('Đội '+(i+1),i));
-let ws, s, login, retry, attempts=0, snapshotOffset=0, samples=[], samplesAt=0, ac, previous, finalTick, draftSlot, answerDraft, answerSlot;
+let ws, s, login, retry, attempts=0, snapshotOffset=0, samples=[], samplesAt=0, ac, previous, finalTick, ballotSlot, answerDraft, answerSlot;
 const mono=()=>performance.now()/1000;
 const status=(text)=>{$('status').textContent=text;};
 const error=(text)=>{$('message').textContent=text;$('message').hidden=!text;};
@@ -31,7 +31,7 @@ function connect(){
     const first=!previous;
     snapshotOffset=d.now-mono();s=d;attempts=0;
     $('login').hidden=true;$('game').hidden=false;$('rehearsal').hidden=!d.rehearsal;
-    status('● Đã kết nối · '+(s.role==='team'?'Đội '+(s.team+1):s.role==='admin'?'Điều hành':'Sân khấu'));
+    status('● Đã kết nối · '+(s.role==='team'?'Đội '+(s.team+1):s.role==='admin'?'Điều hành':s.role==='judge'?'Giám khảo '+(s.team+1):'Sân khấu'));
     render();stageEffects(d);
     if(first){ send('ping',{client:mono()}); if(s.role==='screen'&&ac?.state==='running')send('stage_ready',{ready:true}); }
   };
@@ -42,7 +42,12 @@ function connect(){
     else status('Chưa kết nối · Kiểm tra mã truy cập hoặc thử lại.');
   };
 }
-$('role').onchange=()=>{$('team').hidden=$('role').value!=='team';};
+$('role').onchange=()=>{
+  const role=$('role').value;
+  $('team').hidden=!['team','judge'].includes(role);
+  $('team').replaceChildren(...Array.from({length:role==='judge'?15:6},
+    (_,i)=>new Option((role==='judge'?'Giám khảo ':'Đội ')+(i+1),i)));
+};
 $('login').onsubmit=e=>{e.preventDefault();if(ws?.readyState===0||ws?.readyState===1)return;login={role:$('role').value,team:+$('team').value,code:$('code').value};$('code').value='';attempts=0;connect();};
 function node(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;}
 function btn(parent,text,fn,disabled=false,cls=''){const b=node('button',text,cls);b.onclick=fn;b.disabled=disabled;parent.append(b);}
@@ -58,7 +63,7 @@ function render(){
     (q.options||[]).forEach((v,i)=>btn($('options'),'ABCD'[i]+'. '+v,()=>{answerDraft='ABCD'[i];render();},!team||s.phase!=='open'||!!s.mine,'option '+(s.revealed&&q.correct==='ABCD'[i]?'green correct':(s.mine?.answer??answerDraft)==='ABCD'[i]?'green':'')));
     if(team&&s.phase==='open'&&!s.mine)btn($('options'),'Gửi đáp án',()=>send('answer',{value:answerDraft}),!answerDraft);
   }
-  if(s.round!==1){
+  if(s.round===2){
     for(let i=0;i<6;i++)btn($('tiles'),s.tiles.includes(i)?'Mảnh '+(i+1)+' đã mở':s.used.includes(i)?'Đã chọn':'Ô '+(i+1),()=>send('pick',{value:i}),s.used.includes(i)||!team||s.team!==s.turn||s.phase!=='idle','tile');
     $('info').append(node('p','Đội đến lượt: '+(s.turn+1)));
   }
@@ -71,15 +76,31 @@ function render(){
     for(const row of s.round_one_result) $('info').append(node('p','Hạng '+row.rank+' · Đội '+(row.team+1)+' · '+row.points+' điểm'));
   }
   if(s.mine)$('info').append(node('p','Đã nộp '+s.mine.answer+' ('+s.mine.seconds+' giây)'));
-  if(s.my_practice)$('info').append(node('p','Đã ghi nhận bài thực hành của đội.'));
   if(q.correct||q.guide)$('info').append(node('p','Đáp án / hướng dẫn: '+(q.correct||q.guide)));
   if(q.keyword)$('info').append(node('p','Từ khóa: '+q.keyword));
-  const showPractice=team&&s.round===3&&s.phase==='open'&&s.team===s.turn&&!s.my_practice;
-  $('practiceBox').hidden=!showPractice;
-  if(showPractice&&draftSlot!==s.slot){$('practiceText').value='';draftSlot=s.slot;}
+  const finale=s.round===3, judge=s.role==='judge';
+  const finaleLabels={prepare:'Hội ý',ready:'Chờ hiệu lệnh trình bày',present:'Trình bày',scoring:'Ban Giám khảo đang chấm',published:'Đã công bố điểm'};
+  $('finaleControls').hidden=!finale;
+  $('ballot').hidden=!(finale&&s.finale_stage==='scoring'&&(admin||judge&&!s.my_ballot));
+  $('ballotJudgeLabel').hidden=!admin;
+  if(s.slot!==ballotSlot){$('ballot').reset();ballotSlot=s.slot;}
+  if(finale){
+    $('info').append(node('p','Đội đến lượt: '+(s.turn+1)+' · '+(finaleLabels[s.finale_stage]||'Chờ bốc thăm')));
+    if(team&&s.team===s.turn&&s.phase==='idle')btn($('tiles'),'Bốc thăm tình huống',()=>send('pick',{value:0}));
+    if(s.finale_stage==='published')$('info').append(node('p','Điểm Về đích: '+s.finale_points[s.turn].toFixed(1)));
+    if(judge&&s.my_ballot)$('info').append(node('p','Phiếu của thầy/cô đã được lưu.'));
+  }
   if(admin){
     $('turn').value=s.turn;$('log').textContent=s.log.join('\n');$('bank').value=s.bank;$('bank').disabled=s.opened||s.round!==1||s.index!==0;
-    $('closeLegacy').hidden=s.round===1;
+    $('closeLegacy').hidden=s.round!==2;
+    $('present').disabled=s.finale_stage!=='ready';
+    $('finishPresent').disabled=s.finale_stage!=='present'||s.paused_remaining!==null;
+    $('publishFinale').disabled=s.finale_stage!=='scoring'||Object.keys(s.judging).length!==s.judge_count;
+    const pending=Array.from({length:s.judge_count},(_,i)=>i).filter(i=>!s.judging[i]);
+    const previousJudge=$('ballotJudge').value;
+    $('ballotJudge').replaceChildren(...pending.map(i=>new Option('Giám khảo '+(i+1),i)));
+    if(pending.some(i=>String(i)===previousJudge))$('ballotJudge').value=previousJudge;
+    if(!pending.length)$('ballot').hidden=true;
     $('preview').disabled=s.round!==1||s.phase!=='idle'||s.opened;
     $('resume').disabled=s.paused_remaining===null;
     $('replaceRoundOne').disabled=s.round!==1||s.phase!=='closed';
@@ -95,7 +116,7 @@ function render(){
     $('reserve').disabled=s.phase!=='idle'||s.bank!=='main';
     $('reserveStatus').textContent=s.reserve_index===null?'Ô đang hiển thị dùng câu chính.':'Ô đang hiển thị: dự phòng '+(s.reserve_index+1)+'.';
     for(const [t,v] of Object.entries(s.answers))$('info').append(node('p','Đội '+(+t+1)+': '+v.answer+' · '+v.seconds+' giây'));
-    if(s.round===3)for(const [t,v] of Object.entries(s.practice))$('info').append(node('pre','Đội '+(+t+1)+' • Ô '+(v.index+1)+' • '+v.seconds+' giây\n'+v.text));
+    if(finale&&s.finale_stage==='scoring')$('info').append(node('p','Đã nhận '+Object.keys(s.judging).length+'/'+s.judge_count+' phiếu'));
   }
 }
 document.querySelectorAll('[data-round]').forEach(b=>b.onclick=()=>send('round',{value:+b.dataset.round}));
@@ -109,7 +130,11 @@ $('resume').onclick=()=>send('resume');
 $('buzzQuestion').onclick=()=>send('buzzopen',{kind:'question',duration:+$('duration').value});
 $('buzzKeyword').onclick=()=>send('buzzopen',{kind:'keyword',duration:+$('duration').value});
 $('score').onclick=()=>send('score',{team:+$('scTeam').value,points:+$('points').value});
-$('judge').onclick=()=>send('judge',{team:+$('scTeam').value,points:+$('points').value});
+$('ballot').onsubmit=e=>{
+  e.preventDefault();
+  const criteria=['criterion1','criterion2','criterion3'].map(id=>$(id).valueAsNumber);
+  if(confirm('Xác nhận phiếu chấm?'))send('ballot',{judge:+$('ballotJudge').value,criteria});
+};
 $('replaceRoundOne').onclick=()=>{
   const reason=prompt('Lý do hủy câu đã được Ban Giám khảo xác nhận');
   if(reason?.trim()&&confirm('Hủy điểm của câu hiện tại và thay bằng câu dự phòng đang chọn?'))
@@ -124,7 +149,6 @@ $('restore').onchange=async()=>{
   if(!confirm('Phục hồi bản sao? Kết quả hiện tại được lưu thành tệp riêng trên máy chủ.'))return;
   try{send('restore',{backup:JSON.parse(await f.text())});}catch(e){error('Tệp JSON không hợp lệ.');}
 };
-$('submitPractice').onclick=()=>{if(confirm('Nộp bài? Không thể sửa sau khi đã nộp.'))send('practice',{text:$('practiceText').value});};
 $('fullscreen').onclick=()=>document.documentElement.requestFullscreen?.().catch(()=>{});
 document.addEventListener('keydown',e=>{
   if(!s||s.role!=='team'||e.repeat||/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))return;

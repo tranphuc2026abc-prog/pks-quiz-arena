@@ -24,7 +24,7 @@ Nguồn nghiệp vụ là bản dự thảo điều chỉnh đính kèm, gồm b
 - Mỗi đội bốc một tình huống khi đến lượt, giữ kín các tình huống chưa dùng. Hội ý 120 giây và trình bày tối đa 180 giây.
 - Giám khảo chấm độc lập theo ba tiêu chí 40, 30, 30 điểm. Lấy trung bình cộng tổng điểm và làm tròn đến một chữ số thập phân.
 - Cộng điểm ba vòng. Các đội đồng điểm trả lời câu phụ trong 15 giây. Đội đúng nhanh nhất xếp trên. Dùng câu khác khi không có câu đúng hoặc thời điểm đúng nhanh nhất không phân biệt được. Xác định tiếp các vị trí còn đồng điểm. Điểm phụ không cộng vào tổng.
-- Trạng thái triển khai hiện tại vẫn là V2. Cần triển khai luồng tình huống, phiếu giám khảo và các lượt phân hạng.
+- Nhánh V3 đã có luồng bốc thăm, đồng hồ hội ý và trình bày, phiếu giám khảo, nhập phiếu giấy và công bố điểm Về đích. Cần triển khai bảng điểm tách theo vòng và các lượt phân hạng.
 
 ## Khác biệt cần ghi nhận
 
