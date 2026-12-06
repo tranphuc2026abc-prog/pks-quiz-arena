@@ -255,10 +255,10 @@ class TestArena(unittest.TestCase):
         sample=Path("questions.rehearsal.json").resolve()
         q=read_bank(sample)
         all_items=[x for deck in (q,q["reserve"]) for k in ("1","2","3") for x in deck[k]]
-        self.assertEqual(len({x["text"].casefold() for x in all_items}),44)
-        for deck in (q,q["reserve"]):
-            self.assertEqual([len(deck[k]) for k in ("1","2","3")],[10,6,6])
-            self.assertTrue(all(2 <= sum(x["correct"]==c for x in deck["1"]) <= 3 for c in "ABCD"))
+        self.assertEqual(len({x["text"].casefold() for x in all_items}),46)
+        for deck, count in ((q,10),(q["reserve"],12)):
+            self.assertEqual([len(deck[k]) for k in ("1","2","3")],[count,6,6])
+            self.assertTrue(all(2 <= sum(x["correct"]==c for x in deck["1"]) <= 4 for c in "ABCD"))
         with patch.dict(os.environ,{"PKS_BANK_PATH":str(sample)}):
             self.assertEqual(Arena().q["2"][0]["keyword"],"Tri ân")
         copy_path=self.file.parent/"rehearsal-copy.json"

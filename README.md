@@ -22,12 +22,12 @@ Mở `http://localhost:8000`. Mã đăng nhập được tạo riêng trong `pri
 
 ## Ngân hàng câu hỏi
 
-- Cấu hình LAN tạo mới dùng [bộ 44 câu tổng duyệt 22/12](docs/BO_CAU_HOI_TONG_DUYET.md) từ `questions.rehearsal.json`.
+- Cấu hình LAN tạo mới dùng [bộ câu hỏi tổng duyệt 22/12](docs/BO_CAU_HOI_TONG_DUYET.md) từ `questions.rehearsal.json`.
 - Cấu hình cũ không bị đổi nguồn hoặc đường dẫn trạng thái; nếu vẫn dùng bộ cũ, giữ nguyên cấu hình đó.
 
 `questions.json` là **bộ công khai dùng tổng duyệt**: chính 10+6+6, dự phòng 10+6+6. Quản trị có thể chọn chạy cả bộ dự phòng trước khi bắt đầu hoặc thay từng ô chưa mở bằng câu dự phòng chưa dùng. Không công bố câu hỏi/đáp án chính thức qua GitHub, kể cả nhánh thử hoặc lịch sử commit.
 
-Bộ chính thức dùng cùng cấu trúc JSON, lưu riêng ở `PKS_BANK_PATH` và chạy với `PKS_MODE=competition`. Phần mềm kiểm tra đủ 44 câu, đủ hướng dẫn chấm, không trùng câu trong bộ hoặc trùng nguyên văn với bộ công khai. Ban tổ chức vẫn phải duyệt nội dung và thang điểm; kiểm tra cấu trúc không thay cho duyệt đề.
+Bộ chính thức dùng cùng cấu trúc JSON, lưu riêng ở `PKS_BANK_PATH` và chạy với `PKS_MODE=competition`. Phần mềm kiểm tra số câu theo từng vòng, đủ hướng dẫn chấm, không trùng câu trong bộ hoặc trùng nguyên văn với bộ công khai. Ban tổ chức vẫn phải duyệt nội dung và thang điểm; kiểm tra cấu trúc không thay cho duyệt đề.
 
 ## Kiểm thử
 

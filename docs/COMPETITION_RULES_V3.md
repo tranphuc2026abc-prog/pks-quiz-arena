@@ -8,7 +8,7 @@ Nguồn nghiệp vụ là bản dự thảo điều chỉnh đính kèm, gồm b
 - Xếp hạng các đáp án đúng theo thời điểm nhận. Điểm lần lượt là 10, 9, 8, 7, 6 và 5. Cùng thời điểm thì cùng hạng và cùng điểm. Hai đội cùng hạng nhất đều có 10 điểm, đội đúng tiếp theo hạng ba có 8 điểm.
 - Chốt khi đủ sáu lượt nộp hoặc hết giờ. Chỉ hiển thị đáp án và điểm sau lệnh công bố. Tạm dừng có lưu số giây còn lại.
 - BGK xác nhận lý do hủy. Bộ phận điều hành thay bằng câu dự phòng chưa dùng. Máy chủ đảo điểm của câu bị hủy.
-- Nhánh hiện tại dùng bộ mẫu V2 có 10 câu chính và 10 câu dự phòng ở vòng này. Yêu cầu V3 là 12 câu dự phòng.
+- Bộ tổng duyệt 22/12 gồm 10 câu chính và 12 câu dự phòng ở vòng này. Bộ mẫu cũ và ngân hàng 10 câu dự phòng vẫn đọc được.
 
 ## Vượt chướng ngại vật
 

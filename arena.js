@@ -86,7 +86,7 @@ function render(){
     $('open').disabled=s.round!==1||s.phase!=='idle';$('undo').disabled=!s.can_undo||['open','buzz'].includes(s.phase);
     $('mute').textContent=s.audio.mute?'Bật âm thanh':'Tắt âm thanh';$('volume').value=s.audio.volume;
     $('stageReady').textContent=s.stage_ready?'Sân khấu đã kích hoạt âm thanh.':'Chưa nhận tín hiệu kích hoạt từ sân khấu.';
-    const n=s.reserve_titles.length;
+    const n=s.main_count;
     if($('reserveTarget').options.length!==n)$('reserveTarget').replaceChildren(...Array.from({length:n},(_,i)=>new Option('Ô '+(i+1),i)));
     if($('reserveTarget').dataset.slot!==s.slot){$('reserveTarget').value=s.index;$('reserveTarget').dataset.slot=s.slot;}
     if($('reserveChoice').dataset.round!==String(s.round)){

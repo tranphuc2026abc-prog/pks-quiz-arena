@@ -264,7 +264,27 @@
           "Ghi rõ nguồn từng thông tin, đối chiếu và nói rõ điểm chưa xác minh"
         ],
         "correct": "D"
-      }
+      },
+        {
+          "text": "Trong buổi tham quan di tích, một bạn đề nghị lấy hiện vật trưng bày để chụp ảnh. Em nên làm gì?",
+          "options": [
+            "Xin phép phụ trách và tuân thủ nội quy trưng bày",
+            "Lấy hiện vật rồi đặt lại sau",
+            "Chuyển hiện vật cho cả lớp xem",
+            "Giấu hiện vật để tạo bất ngờ"
+          ],
+          "correct": "A"
+        },
+        {
+          "text": "Khi kỷ niệm ngày 22/12, lớp định phỏng vấn một cựu chiến binh. Nhóm nên làm gì trước khi đăng đoạn ghi âm?",
+          "options": [
+            "Đăng ngay rồi báo lại sau",
+            "Xin phép người được phỏng vấn và kiểm tra nội dung trích dẫn",
+            "Chèn lời kể của người khác vào đoạn ghi âm",
+            "Đăng ẩn danh mà không hỏi ý kiến"
+          ],
+          "correct": "B"
+        }
     ],
     "2": [
       {

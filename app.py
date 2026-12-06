@@ -26,9 +26,10 @@ CUES = {"test", "intro", "win", "right", "wrong"}
 
 def read_bank(path):
     q = json.loads(Path(path).read_text(encoding="utf-8"))
-    for deck in (q, q["reserve"]):
+    for reserve, deck in enumerate((q, q["reserve"])):
         for rnd, n in COUNTS.items():
-            if not isinstance(deck[rnd], list) or len(deck[rnd]) != n:
+            allowed_counts = {n, 12} if reserve and rnd=="1" else {n}
+            if not isinstance(deck[rnd], list) or len(deck[rnd]) not in allowed_counts:
                 raise ValueError(f"Vòng {rnd} phải có {n} câu mỗi bộ")
             for item in deck[rnd]:
                 if not isinstance(item["text"], str) or not item["text"].strip():
@@ -88,8 +89,8 @@ class Arena:
             demos=[read_bank(p) for p in PUBLIC_BANKS]
             public={item["text"].strip().casefold() for demo in demos for deck in (demo,demo["reserve"]) for rnd in COUNTS for item in deck[rnd]}
             formal=[item["text"].strip().casefold() for deck in (self.q,self.q["reserve"]) for rnd in COUNTS for item in deck[rnd]]
-            if public.intersection(formal) or len(set(formal))!=44:
-                raise RuntimeError("44 câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
+            if public.intersection(formal) or len(set(formal))!=len(formal):
+                raise RuntimeError("Câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
         self.fingerprint = hashlib.sha256(json.dumps(self.q, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         self.pin = os.getenv("PKS_ADMIN_PIN", "")
         self.stage_code = os.getenv("PKS_STAGE_CODE", "")
@@ -174,6 +175,7 @@ class Arena:
         if role == "admin":
             d.update(answers=s["answers"], practice=s["practice"], log=s["log"][-30:],
                      reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and not s["journal"][-1][0].startswith("Chấm câu "))
+            d["main_count"] = COUNTS[str(s["round"])]
             d["reserve_titles"] = [x["text"] for x in self.q["reserve"][str(s["round"])]]
         return d
 
@@ -307,7 +309,7 @@ class Arena:
                 raise ValueError("Chỉ đổi toàn bộ ngân hàng trước khi bắt đầu")
             s["bank"]=value
         elif a=="reserve":
-            index=number(m.get("value"),0,COUNTS[str(s["round"])]-1)
+            index=number(m.get("value"),0,len(self.q["reserve"][str(s["round"])])-1)
             target=number(m.get("target",s["index"]),0,COUNTS[str(s["round"])]-1)
             key=f'{s["round"]}:{index}'
             if s["opened"] or s["phase"]!="idle" or s["bank"]!="main" or key in s["consumed"] or (s["round"]!=1 and target in s["used"]) or (s["round"]==1 and target<s["index"]) or f'{s["round"]}:{target}' in s["swaps"]:
