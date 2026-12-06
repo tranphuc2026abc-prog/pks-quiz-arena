@@ -1,3 +1,24 @@
+# Báo cáo kiểm thử bản tổng duyệt V3
+
+Bản trực tuyến được xác minh ở commit `f933b48be0ba8c91d5ceacccbffaa1f426f3ffb1`.
+
+- 22 ca kiểm thử máy chủ chạy đạt, gồm mô phỏng đủ ba vòng, sáu đội đồng điểm, xử lý lần đồng dấu thời gian và xuất ba định dạng.
+- GitHub Actions chạy đạt kiểm thử TCP/WebSocket và tám phiên Chromium. Xem [kết quả CI](https://github.com/tranphuc2026abc-prog/pks-quiz-arena/actions/runs/47605828688).
+- Kiểm tra trên Render kết nối cùng lúc 11 vai trò, kiểm chứng khóa đáp án, thời gian 15 giây, thang 10–5, quyền nhận mảnh ảnh và lấy mẫu Excel. Đưa phiên tổng duyệt trở lại màn hình chờ sau kiểm tra.
+- Kiểm tra trình khởi động LAN trên Linux qua loopback. Kiểm tra trên địa chỉ IPv4 ngoài loopback trong môi trường này không kết nối được. Chưa kiểm thử trên Windows và mạng tại trường.
+
+## Phần cần nghiệm thu thêm
+
+- Chạy một cuộc thi trọn vẹn trên Render với thiết bị thật, xác minh loa và màn hình Full HD, thử mất Internet và khôi phục trên Windows.
+- Kiểm tra lại nội dung mẫu với BGK, duyệt và nhập bộ đề chính thức. Excel/JSON trên dashboard hiện hỗ trợ vòng 1 và vòng 3. Bộ hình vòng 2 và câu phụ vẫn cấu hình bằng tệp riêng.
+- Hoàn thiện xử lý đồng dấu thời gian giành quyền ở vòng 2 và chạy ràng buộc nghiệp vụ cho đủ ca trong thể lệ.
+- Xác minh khả năng giữ và phục hồi dữ liệu ngoài ổ đĩa tạm của Render.
+- Bản tổng duyệt hỗ trợ các đường đi chính. Chưa đủ bằng chứng đạt toàn bộ tiêu chuẩn thi chính thức.
+
+Đối chiếu với [danh sách kiểm thử](TEST_CASES.md) và [báo cáo Render](DEPLOYMENT_REPORT.md).
+
+## Báo cáo V2 lưu để đối chiếu
+
 # PKS Quiz Arena V2: Báo cáo kiểm định và quyết định phát hành
 
 **Ngày kiểm tra:** 04/12/2026 (giờ Việt Nam)  
