@@ -1,0 +1,1 @@
+Triển khai: https://dashboard.render.com/ > New > Blueprint > chọn repository tranphuc2026abc-prog/pks-quiz-arena. Khai báo PKS_TEAM_CODES là 6 mã riêng biệt cách nhau bằng dấu phẩy; nhận PKS_ADMIN_PIN tại Environment. Mở URL Render cấp để kiểm tra. Repository đang PUBLIC: KHÔNG tải đáp án chính thức vào public. Render Free có thể sleep và mất state khi redeploy.
