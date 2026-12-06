@@ -2,13 +2,14 @@ import copy
 import json
 import os
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from app import Arena, app, read_bank
+from app import Arena, app, read_bank, rank_correct_answers
 
 CONFIG={"PKS_ADMIN_PIN":"qa_admin_9a","PKS_STAGE_CODE":"qa_stage_b3",
         "PKS_TEAM_CODES":",".join(f"qa_team_{t}_7" for t in range(6)),
@@ -66,6 +67,8 @@ class TestArena(unittest.TestCase):
         self.assertEqual(self.act(admin,"open",duration=-1)["type"],"error")
         self.assertEqual(self.act(admin,"reveal")["type"],"error")
         self.assertEqual(self.act(admin,"open",duration=1)["phase"],"open")
+        self.assertEqual(self.a.s["duration"],15)
+        self.a.due=time.monotonic()-1
         tick=admin.receive_json()
         self.assertTrue(tick["expired"])
         self.assertEqual(tick["phase"],"closed")
@@ -83,11 +86,57 @@ class TestArena(unittest.TestCase):
         self.assertNotIn("answers",stage.receive_json())
         admin.receive_json()
         self.assertEqual(self.act(t,"answer",value="D")["type"],"error")
-        self.act(admin,"close");t.receive_json();stage.receive_json()
+        self.a.due=time.monotonic()-1
+        admin.receive_json();t.receive_json();stage.receive_json()
         self.act(admin,"reveal");t.receive_json()
         self.assertEqual(stage.receive_json()["question"]["correct"],correct)
         self.assertEqual(self.act(admin,"reveal")["type"],"error")
-        self.assertEqual(self.a.s["scores"][0],self.a.q["settings"]["correct_points"])
+        self.assertEqual(self.a.s["scores"][0],10)
+
+    def test_round_one_shared_rank_and_wrong_answer(self):
+        answers = {
+            str(team): dict(answer=answer, received_ns=when)
+            for team, (answer, when) in enumerate(
+                [("A", 21), ("B", 5), ("A", 13), ("A", 13), ("A", 23), ("A", 28)]
+            )
+        }
+        actual = [(row["team"], row["rank"], row["points"])
+                  for row in rank_correct_answers(answers, "A")]
+        self.assertEqual(actual, [(2, 1, 10), (3, 1, 10), (0, 3, 8), (4, 4, 7), (5, 5, 6)])
+
+    def test_round_one_pause_preserves_remaining_and_rejects_late_answers(self):
+        a = self.a
+        a.apply("admin", -1, {"action": "preview"})
+        self.assertNotIn("correct", a.payload("team", 0)["question"])
+        with self.assertRaises(ValueError):
+            a.apply("team", 0, {"action": "answer", "slot": a.s["slot"], "value": "A"})
+        a.apply("admin", -1, {"action": "open"})
+        a.due = time.monotonic() + 5
+        a.apply("admin", -1, {"action": "pause"})
+        remaining = a.s["paused_remaining"]
+        self.assertAlmostEqual(5, remaining, places=1)
+        with self.assertRaises(ValueError):
+            a.apply("admin", -1, {"action": "reveal"})
+        a.apply("admin", -1, {"action": "resume"})
+        self.assertAlmostEqual(remaining, a.due-time.monotonic(), places=1)
+        a.due = time.monotonic()-1
+        with self.assertRaises(ValueError):
+            a.apply("team", 0, {"action": "answer", "slot": a.s["slot"], "value": "A"})
+
+    def test_round_one_replaces_voided_question_and_removes_awards(self):
+        a = self.a
+        a.apply("admin", -1, {"action": "open"})
+        for team in range(6):
+            a.apply("team", team, {"action": "answer", "slot": a.s["slot"],
+                                  "value": a.question()["correct"]}, received_ns=team)
+        a.apply("admin", -1, {"action": "reveal"})
+        self.assertEqual(a.s["scores"], [10, 9, 8, 7, 6, 5])
+        a.apply("admin", -1, {"action": "replace_round_one", "value": 0,
+                              "reason": "BGK xác nhận đáp án đã bị lộ"})
+        self.assertEqual(a.s["scores"], [0]*6)
+        self.assertEqual(a.s["phase"], "idle")
+        self.assertEqual(a.question(), a.q["reserve"]["1"][0])
+        self.assertIn("BGK xác nhận", a.s["log"][-1])
 
     def test_use_reserve_before_open_and_once(self):
         admin,_=self.connect("admin")
@@ -175,7 +224,8 @@ class TestArena(unittest.TestCase):
             with self.assertRaises(ValueError): a.apply("admin",-1,{"action":"round","value":2})
             for i in range(10):
                 a.apply("admin",-1,{"action":"open","duration":10})
-                a.apply("admin",-1,{"action":"close"})
+                a.due=time.monotonic()-1
+                a.expire()
                 self.assertNotIn("correct",a.payload("screen",-1)["question"])
                 a.apply("admin",-1,{"action":"reveal"})
                 if i<9: a.apply("admin",-1,{"action":"next"})

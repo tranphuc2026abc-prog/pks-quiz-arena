@@ -73,15 +73,15 @@ async def main():
                         await t.get_by_role("button",name="Gửi đáp án").click()
                         await expect(t.locator("#info")).to_contain_text("Đã nộp "+correct)
                     await asyncio.gather(*(answer(t) for t in teams))
-                    await expect(stage.locator("#info")).to_contain_text("Đã nộp: 6")
-                    await expect(stage.locator("#timer")).to_have_text("00:00",timeout=8500)
-                    await expect(stage.locator("#info")).to_contain_text("Hết giờ")
+                    await expect(stage.locator("#info")).to_contain_text("Đã nộp: Đội ")
+                    await expect(stage.locator("#info")).to_contain_text("Đã khóa")
                     assert await stage.get_by_text("Đáp án / hướng dẫn:",exact=False).count()==0
                     await admin.locator('[data-action="reveal"]').click()
                     await expect(stage.locator("#info")).to_contain_text("Đáp án / hướng dẫn: "+correct)
                     await expect(stage.locator("#scores .score")).to_have_count(6)
-                    for row in await stage.locator("#scores .score").all(): await expect(row).to_contain_text("10 điểm")
-                    print("PASS 6 đáp án, đồng hồ 00:00, giấu đáp án trước công bố và điểm đồng bộ",flush=True)
+                    points = [int(row.split(" • ")[1].split()[0]) for row in await stage.locator("#scores .score").all_text_contents()]
+                    assert sorted(points) == list(range(5,11))
+                    print("PASS 6 đáp án, khóa khi đủ sáu lượt, giấu đáp án trước công bố và điểm đồng bộ",flush=True)
 
                     await admin.locator('[data-round="2"]').click()
                     await teams[0].get_by_role("button",name="Ô 1",exact=True).click()
@@ -105,9 +105,9 @@ async def main():
                     assert await stage.get_by_text("Bài mô phỏng của đội 1").count()==0
                     await admin.locator("#points").fill("25")
                     await admin.locator("#judge").click()
-                    await expect(stage.locator("#scores .score").first).to_contain_text("35 điểm")
+                    await expect(stage.locator("#scores .score").first).to_contain_text(f"{points[0]+25} điểm")
                     await admin.locator("#undo").click()
-                    await expect(stage.locator("#scores .score").first).to_contain_text("10 điểm")
+                    await expect(stage.locator("#scores .score").first).to_contain_text(f"{points[0]} điểm")
                     async with admin.expect_download() as dl:
                         await admin.locator('[data-action="export"]').click()
                     f=await dl.value

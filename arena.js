@@ -65,6 +65,11 @@ function render(){
   if(s.buzz.length)$('buzz').append(node('div','Giành quyền: Đội '+(s.buzz[0]+1)));
   if(team&&s.phase==='buzz')btn($('buzz'),'🔔 GIÀNH QUYỀN '+(s.kind==='keyword'?'TỪ KHÓA':'TRẢ LỜI'),()=>send('buzz'),!s.eligible.includes(s.team),'red big');
   $('info').append(node('p','Trạng thái: '+({idle:'Chờ',open:'Đang trả lời',closed:'Đã khóa',buzz:'Mở chuông'}[s.phase])+(s.expired?' • Hết giờ':'')+' • Đã nộp: '+(s.round===3?s.practice_submitted.length:s.submitted.length)));
+  if(s.paused_remaining!==null)$('info').append(node('p','Đang tạm dừng'));
+  if(s.round===1&&s.opened){
+    $('info').append(node('p', 'Đã nộp: '+(s.submitted.map(t=>'Đội '+(+t+1)).join(', ')||'Chưa có đội nào')));
+    for(const row of s.round_one_result) $('info').append(node('p','Hạng '+row.rank+' · Đội '+(row.team+1)+' · '+row.points+' điểm'));
+  }
   if(s.mine)$('info').append(node('p','Đã nộp '+s.mine.answer+' ('+s.mine.seconds+' giây)'));
   if(s.my_practice)$('info').append(node('p','Đã ghi nhận bài thực hành của đội.'));
   if(q.correct||q.guide)$('info').append(node('p','Đáp án / hướng dẫn: '+(q.correct||q.guide)));
@@ -74,6 +79,10 @@ function render(){
   if(showPractice&&draftSlot!==s.slot){$('practiceText').value='';draftSlot=s.slot;}
   if(admin){
     $('turn').value=s.turn;$('log').textContent=s.log.join('\n');$('bank').value=s.bank;$('bank').disabled=s.opened||s.round!==1||s.index!==0;
+    $('closeLegacy').hidden=s.round===1;
+    $('preview').disabled=s.round!==1||s.phase!=='idle'||s.opened;
+    $('resume').disabled=s.paused_remaining===null;
+    $('replaceRoundOne').disabled=s.round!==1||s.phase!=='closed';
     $('open').disabled=s.round!==1||s.phase!=='idle';$('undo').disabled=!s.can_undo||['open','buzz'].includes(s.phase);
     $('mute').textContent=s.audio.mute?'Bật âm thanh':'Tắt âm thanh';$('volume').value=s.audio.volume;
     $('stageReady').textContent=s.stage_ready?'Sân khấu đã kích hoạt âm thanh.':'Chưa nhận tín hiệu kích hoạt từ sân khấu.';
@@ -95,12 +104,17 @@ document.querySelectorAll('[data-cue]').forEach(b=>b.onclick=()=>send('audio',{c
 $('mute').onclick=()=>send('audio',{mute:!s.audio.mute});
 $('volume').onchange=()=>send('audio',{volume:+$('volume').value});
 $('turn').onchange=()=>send('turn',{value:+$('turn').value});
-$('open').onclick=()=>send('open',{duration:+$('duration').value});
-$('resume').onclick=()=>send('resume',{duration:+$('duration').value});
+$('open').onclick=()=>send('open');
+$('resume').onclick=()=>send('resume');
 $('buzzQuestion').onclick=()=>send('buzzopen',{kind:'question',duration:+$('duration').value});
 $('buzzKeyword').onclick=()=>send('buzzopen',{kind:'keyword',duration:+$('duration').value});
 $('score').onclick=()=>send('score',{team:+$('scTeam').value,points:+$('points').value});
 $('judge').onclick=()=>send('judge',{team:+$('scTeam').value,points:+$('points').value});
+$('replaceRoundOne').onclick=()=>{
+  const reason=prompt('Lý do hủy câu đã được Ban Giám khảo xác nhận');
+  if(reason?.trim()&&confirm('Hủy điểm của câu hiện tại và thay bằng câu dự phòng đang chọn?'))
+    send('replace_round_one',{value:+$('reserveChoice').value,reason:reason.trim()});
+};
 $('undo').onclick=()=>send('undo');
 $('reserve').onclick=()=>send('reserve',{value:+$('reserveChoice').value,target:+$('reserveTarget').value});
 $('bank').onchange=()=>send('bank',{value:$('bank').value});
@@ -148,8 +162,8 @@ setInterval(()=>{
   if(!s)return;
   const preferred=mono()-samplesAt<12?samples.reduce((a,v)=>!a||v.rtt<a.rtt?v:a,null):null;
   const now=mono()+(preferred?.offset??snapshotOffset);
-  const left=s.expired?0:Math.max(0,Math.ceil(s.deadline-now));
-  $('timer').textContent=s.deadline||s.expired?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—';
+  const left=s.expired?0:Math.max(0,Math.ceil(s.paused_remaining??(s.deadline-now)));
+  $('timer').textContent=s.deadline||s.expired||s.paused_remaining!==null?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—';
   $('timer').classList.toggle('urgent',left>0&&left<=5);
   if(s.role==='screen'&&['open','buzz'].includes(s.phase)&&left>0&&left<=5&&left!==finalTick){finalTick=left;tone('tick');}
 },100);

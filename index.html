@@ -19,7 +19,7 @@
 <section id="admin" class="panel" hidden><h2>Điều hành</h2>
 <div><button data-round="1">Khởi động</button><button data-round="2">Mảnh ghép</button><button data-round="3">Về đích</button></div>
 <label>Đội đến lượt <select id="turn"></select></label> <label>Giây <input id="duration" type="number" value="20" min="1" max="600"></label>
-<button id="open">Mở câu</button><button id="resume">Mở lại lượt đã tạm khóa</button><button data-action="close">Khóa</button><button data-action="reveal">Công bố đáp án</button><button data-action="next">Câu tiếp</button>
+<button id="preview" data-action="preview">Chiếu câu để MC đọc</button><button id="open">Phát hiệu lệnh · 15 giây</button><button id="resume">Tiếp tục đồng hồ</button><button data-action="pause">Tạm dừng</button><button data-action="close" id="closeLegacy">Đóng lượt vòng 2 / 3</button><button data-action="reveal">Công bố đáp án</button><button data-action="next">Câu tiếp</button>
 <div><button id="buzzQuestion">Mở chuông trả lời</button><button id="buzzKeyword">Mở chuông từ khóa</button><button data-action="tile">Mở mảnh ghép</button>
 <button data-action="block">Khóa quyền đoán của đội bấm chuông</button><button data-action="keyword_reveal">Công bố từ khóa</button></div>
 <details><summary>Ngân hàng dự phòng</summary><label>Bộ đề <select id="bank"><option value="main">Chính</option><option value="reserve">Dự phòng</option></select></label>
@@ -30,5 +30,5 @@
 <button data-cue="right">Trả lời đúng</button><button data-cue="wrong">Trả lời sai</button></details>
 <details open><summary>Chấm điểm và dữ liệu</summary><label>Đội <select id="scTeam"></select></label> <label>Điểm <input id="points" type="number" value="10" min="-1000" max="1000"></label>
 <button id="score">Ghi điểm</button><button id="judge">Chấm thực hành</button><button id="undo">Hoàn tác điểm gần nhất</button>
-<button data-action="export">Tải bản sao kết quả</button><label>Phục hồi từ bản sao <input id="restore" type="file" accept="application/json,.json"></label><pre id="log"></pre></details>
+<button id="replaceRoundOne">Hủy và thay câu vòng 1</button><button data-action="export">Tải bản sao kết quả</button><label>Phục hồi từ bản sao <input id="restore" type="file" accept="application/json,.json"></label><pre id="log"></pre></details>
 </section></section></main><script src="/arena.js"></script></body></html>

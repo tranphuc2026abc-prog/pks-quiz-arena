@@ -46,11 +46,11 @@ async def main():
                     correct=opened[0]["question"]["correct"]
                     assert all("correct" not in o["question"] for o in opened[1:])
                     await asyncio.gather(*(send(t,action="answer",slot=o["slot"],value=correct) for t,o in zip(teams,opened[2:])))
-                    timed=await until(stage,lambda d:d.get("expired"))
+                    timed=await until(stage,lambda d:d.get("phase")=="closed")
                     assert len(timed["submitted"])==6 and "correct" not in timed["question"]
                     await cmd("reveal")
                     scored=await until(stage,lambda d:d.get("revealed"))
-                    assert scored["scores"]==[10]*6
+                    assert sorted(scored["scores"])==list(range(5,11))
                     await cmd("round",value=2)
                     pick=await until(teams[0],lambda d:d.get("round")==2)
                     await send(teams[0],action="pick",slot=pick["slot"],value=0)
