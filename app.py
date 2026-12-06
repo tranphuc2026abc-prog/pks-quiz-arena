@@ -1,5 +1,8 @@
 """Single-worker competition server; secrets and official questions stay server-side."""
 import asyncio
+import base64
+import csv
+import io
 import copy
 import hashlib
 import hmac
@@ -15,8 +18,10 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
+from openpyxl import Workbook
 
 from obstacle import apply_obstacle, expire_obstacle, initial_obstacle
+from standings import next_tie, result_rows, score_groups, settle_tie
 
 BASE = Path(__file__).resolve().parent
 PUBLIC_BANKS = (BASE/"questions.json", BASE/"questions.rehearsal.json")
@@ -57,7 +62,7 @@ def initial():
                 expired=False, bank="main", swaps={}, consumed=[], practice={}, marked=[], journal=[],
                 audio={"mute":False, "volume":35, "seq":0, "cue":None}, stage_ready=False,
                 keyword_revealed=False, paused_remaining=None, paused_phase=None, round_one_result=[], finale_stage=None, judging={},
-                finale_results={}, obstacle=None)
+                finale_results={}, obstacle=None, final=None, round_scores=[[0]*6 for _ in ROUNDS])
 
 
 def rank_correct_answers(answers, correct):
@@ -115,6 +120,22 @@ class Arena:
             self.obstacles = pack
             bank_json = json.dumps(pack,ensure_ascii=False,sort_keys=True).encode()
             self.fingerprint = hashlib.sha256(self.fingerprint.encode()+b":"+bank_json).hexdigest()
+        tie_path = os.getenv("PKS_TIE_PATH")
+        self.ties = []
+        if tie_path or self.mode=="rehearsal":
+            public_ties = BASE/"tiebreak.rehearsal.json"
+            self.ties = json.loads(Path(tie_path or public_ties).read_text(encoding="utf-8"))
+            if self.mode=="competition" and self.ties==json.loads(public_ties.read_text(encoding="utf-8")):
+                raise ValueError("Câu phụ tổng duyệt chỉ dùng cho tổng duyệt")
+            if not isinstance(self.ties,list) or len(self.ties)<10 or any(
+                not isinstance(item["text"],str) or not item["text"].strip()
+                or not isinstance(item["options"],list) or len(item["options"])!=4
+                or any(not isinstance(option,str) or not option.strip() for option in item["options"])
+                or item["correct"] not in ("A","B","C","D") for item in self.ties
+            ):
+                raise ValueError("Cần ít nhất 10 câu phụ hợp lệ")
+            self.fingerprint = hashlib.sha256(self.fingerprint.encode()+b":"+json.dumps(
+                self.ties,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
         self.pin = os.getenv("PKS_ADMIN_PIN", "")
         self.stage_code = os.getenv("PKS_STAGE_CODE", "")
         self.codes = [x.strip() for x in os.getenv("PKS_TEAM_CODES", "").split(",")]
@@ -184,7 +205,7 @@ class Arena:
 
     def payload(self, role, team):
         s = self.s
-        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results","obstacle"}
+        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results","obstacle","final"}
         d = {k:v for k,v in s.items() if k not in private}
         d.update(type="state", now=self.now(), role=role, team=team, rehearsal=self.mode!="competition",
                  finale_points={t:entry["points"] for t,entry in s["finale_results"].items()},
@@ -227,9 +248,23 @@ class Arena:
                     d["question"]["correct"] = answer
             if role=="admin" or obstacle["solution"]:
                 d["question"]["keyword"] = card["keyword"]
+        final = s["final"]
+        if final:
+            ties = final["eligible"]
+            d["final"] = {key:final[key] for key in ("step","eligible","index","winner")}
+            d["final"]["rows"] = self.results()
+            d["question"] = {}
+            d["submitted"] = list(final["answers"])
+            d["mine"] = {"answer":final["answers"][str(team)]["answer"]} if role=="team" and str(team) in final["answers"] else None
+            if final["step"] in ("preview","open","closed","result"):
+                question = self.ties[final["index"]]
+                d["question"] = {key:question[key] for key in ("text","options")}
+                if role=="admin" or final["step"]=="result":
+                    d["question"]["correct"] = question["correct"]
+            d["eligible"] = ties
         if role == "admin":
             d.update(answers=s["answers"], practice=s["practice"], log=s["log"][-30:],
-                     reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and not s["journal"][-1][0].startswith(("Chấm câu ","Về đích đội ")))
+                     reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and s["journal"][-1][0].startswith(f'Điều chỉnh vòng {s["round"]} ·'))
             d["finale_results"] = s["finale_results"]
             d["judging"] = s["judging"]
             d["judge_count"] = self.judge_count
@@ -251,7 +286,7 @@ class Arena:
             raise ValueError("Bản sao không cùng ngân hàng hoặc chế độ")
         defaults = initial()
         state = data["state"]
-        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results", "obstacle"}
+        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results", "obstacle", "final", "round_scores"}
         if not isinstance(state, dict) or set(defaults)-added-set(state) or set(state)-set(defaults):
             raise ValueError("Cấu trúc bản sao không đúng")
         return {**defaults, **state}
@@ -276,7 +311,96 @@ class Arena:
         self.s["journal"].append((message, deltas))
         self.s["log"].append(message)
         for t,p in deltas:
-            self.s["scores"][t] = round(self.s["scores"][t]+p,1)
+            self.change_points(t,p)
+
+    def change_points(self, team, delta):
+        state = self.s
+        scores = state["round_scores"][state["round"]-1]
+        scores[team] = round(scores[team]+delta,1)
+        state["scores"][team] = round(state["scores"][team]+delta,1)
+
+    def results(self):
+        state = self.s
+        groups = state["final"]["groups"] if state["final"] else score_groups(state["scores"])
+        return result_rows(state["scores"],groups,state["round_scores"])
+
+    def export_results(self, fmt):
+        final = self.s["final"]
+        if not final or final["step"]!="done":
+            raise ValueError("Chỉ xuất kết quả sau khi chốt thứ hạng")
+        headings = ("Hạng","Đội","Vòng 1","Vòng 2","Vòng 3","Tổng điểm")
+        rows = self.results()
+        values = [tuple(row[key] for key in ("rank","team","round1","round2","round3","total")) for row in rows]
+        if fmt=="json":
+            blob = json.dumps(rows,ensure_ascii=False,indent=2).encode()
+        elif fmt=="csv":
+            stream = io.StringIO(newline="")
+            writer = csv.writer(stream)
+            writer.writerow(headings)
+            writer.writerows(values)
+            blob = stream.getvalue().encode("utf-8-sig")
+        elif fmt=="xlsx":
+            book = Workbook()
+            sheet = book.active
+            sheet.title = "Xếp hạng"
+            sheet.append(headings)
+            for row in values:
+                sheet.append(row)
+            sheet.freeze_panes = "A2"
+            stream = io.BytesIO()
+            book.save(stream)
+            blob = stream.getvalue()
+        else:
+            raise ValueError("Định dạng xuất không hợp lệ")
+        return dict(type="results_file",name=f"pks-ket-qua.{fmt}",content=base64.b64encode(blob).decode())
+
+    def apply_final(self, role, team, m, received_ns):
+        state = self.s
+        final = state["final"]
+        action = m.get("action")
+        if m.get("slot")!=state["slot"]:
+            raise ValueError("Lượt câu phụ đã thay đổi")
+        if final["step"]=="done":
+            raise ValueError("Đã công bố kết quả chung cuộc")
+        if state["paused_remaining"] is not None:
+            raise ValueError("Đồng hồ câu phụ đang tạm dừng")
+        if role=="team" and action=="answer" and final["step"]=="open":
+            value = m.get("value")
+            if (team not in final["eligible"] or str(team) in final["answers"]
+                    or value not in ("A","B","C","D") or time.monotonic()>=self.due):
+                raise ValueError("Đáp án câu phụ không hợp lệ")
+            final["answers"][str(team)] = {"answer":value,"received_ns":received_ns}
+            if len(final["answers"])==len(final["eligible"]):
+                final["step"] = "closed"
+                state.update(phase="closed",deadline=0)
+                self.due = 0
+            return True
+        if role!="admin":
+            raise ValueError("Không có quyền điều khiển câu phụ")
+        step = final["step"]
+        if action=="tie_start" and step=="preview":
+            final["step"] = "open"
+            state.update(phase="open",slot=secrets.token_hex(8))
+            self.deadline(15)
+        elif action=="tie_reveal" and step=="closed":
+            correct = self.ties[final["index"]]["correct"]
+            final["winner"] = settle_tie(final["groups"],final["answers"],correct)
+            final["step"] = "result"
+            if final["winner"] is not None:
+                state["log"].append(f'Câu phụ {final["index"]+1}: ưu tiên đội {final["winner"]+1}')
+        elif action=="tie_next" and step=="result":
+            eligible = next_tie(final["groups"])
+            if not eligible:
+                final["step"] = "done"
+                return True
+            index = final["index"]+1
+            if index>=len(self.ties):
+                raise ValueError("Đã hết câu phụ, chưa thể công bố đủ thứ hạng")
+            final.update(index=index,eligible=eligible,step="preview",answers={},winner=None)
+            state.update(slot=secrets.token_hex(8),deadline=0,expired=False)
+        else:
+            raise ValueError("Thao tác chưa được phép trong lượt câu phụ")
+        return True
 
     def new_slot(self):
         self.due = 0
@@ -288,6 +412,9 @@ class Arena:
         if self.due and time.monotonic()>=self.due:
             self.due=0
             self.s.update(phase="closed", expired=True)
+            if self.s["final"] and self.s["final"]["step"]=="open":
+                self.s["final"]["step"] = "closed"
+                return True
             if self.s["round"]==2 and self.s["obstacle"] is not None:
                 expire_obstacle(self.s)
             if self.s["round"]==3:
@@ -311,6 +438,8 @@ class Arena:
     def apply(self, role, team, m, received_ns=None):
         s = self.s
         a = m.get("action")
+        if s["final"] and a not in ("ping","audio","stage_ready","pause","resume","restore"):
+            return self.apply_final(role,team,m,self.receipt_time() if received_ns is None else received_ns)
         if role=="judge":
             if a!="ballot":
                 raise ValueError("Giám khảo chỉ có quyền nộp phiếu")
@@ -379,6 +508,14 @@ class Arena:
             elif "volume" in m:
                 audio["volume"]=number(m["volume"],0,100)
             else: raise ValueError("Thiếu lệnh âm thanh")
+        elif a=="rank_final" and s["round"]==3 and len(s["finale_results"])==6:
+            groups = score_groups(s["scores"])
+            eligible = next_tie(groups)
+            if eligible and not self.ties:
+                raise ValueError("Cần cấu hình ngân hàng câu phụ PKS_TIE_PATH")
+            s["final"] = dict(groups=groups,eligible=eligible,index=0,answers={},
+                              winner=None,step="preview" if eligible else "done")
+            s.update(slot=secrets.token_hex(8),expired=False,deadline=0)
         elif a=="round":
             r=number(m.get("value"),1,3)
             if self.mode=="competition" and r==2 and not self.obstacles:
@@ -423,7 +560,7 @@ class Arena:
                 raise ValueError("Trạng thái điểm không hợp lệ")
             label = f'Hủy câu {s["index"]+1} vòng 1: {reason.strip()}'
             for row in result:
-                s["scores"][row["team"]] -= row["points"]
+                self.change_points(row["team"],-row["points"])
             s["journal"] = [(entry, delta) for entry, delta in s["journal"]
                             if entry != f'Chấm câu {s["index"]+1}']
             s["log"].append(label)
@@ -509,12 +646,15 @@ class Arena:
         elif a=="score" and s["phase"] not in ("open","buzz"):
             t=number(m.get("team"),0,5)
             p=number(m.get("points"),-1000,1000)
-            self.record(f'Đội {t+1}: {p:+d} điểm',[[t,p]])
+            reason = m.get("reason")
+            if not isinstance(reason,str) or not 1 <= len(reason.strip()) <= 300:
+                raise ValueError("Cần lý do điều chỉnh do BGK xác nhận")
+            self.record(f'Điều chỉnh vòng {s["round"]} · Đội {t+1}: {p:+d} điểm · {reason.strip()}',[[t,p]])
         elif a=="undo" and s["phase"] not in ("open","buzz") and s["journal"]:
-            if s["journal"][-1][0].startswith(("Chấm câu ","Về đích đội ")):
+            if not s["journal"][-1][0].startswith(f'Điều chỉnh vòng {s["round"]} ·'):
                 raise ValueError("Dùng chức năng hủy và thay câu để đảo điểm vòng 1")
             label,d=s["journal"].pop()
-            for t,p in d: s["scores"][t]-=p
+            for t,p in d: self.change_points(t,-p)
             if label.startswith("Thực hành") and d and d[0][0] in s["marked"]: s["marked"].remove(d[0][0])
             s["log"].append("Hoàn tác: "+label)
         elif a=="restore" and s["phase"] not in ("open","buzz"):
@@ -663,7 +803,9 @@ async def socket(ws:WebSocket):
                         try: arena.save()
                         except OSError: app.state.storage_fault=True
                         arena.publish()
-                    if a=="export" and role=="admin":
+                    if a=="export_results" and role=="admin":
+                        reply=json.dumps(arena.export_results(m.get("format")))
+                    elif a=="export" and role=="admin":
                         reply={"type":"backup","backup":arena.signed()}
                         reply=json.dumps(reply,ensure_ascii=False)
                     else:

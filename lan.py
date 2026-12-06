@@ -13,7 +13,7 @@ parser.add_argument("--init",action="store_true")
 parser.add_argument("--port",type=int,default=8000)
 parser.add_argument("--host",default="127.0.0.1")
 args=parser.parse_args()
-allowed={"PKS_ADMIN_PIN","PKS_STAGE_CODE","PKS_TEAM_CODES","PKS_BACKUP_KEY","PKS_MODE","PKS_BANK_PATH","PKS_STATE_PATH","PKS_JUDGE_CODES","PKS_JUDGE_COUNT","PKS_OBSTACLE_PATH"}
+allowed={"PKS_ADMIN_PIN","PKS_STAGE_CODE","PKS_TEAM_CODES","PKS_BACKUP_KEY","PKS_MODE","PKS_BANK_PATH","PKS_STATE_PATH","PKS_JUDGE_CODES","PKS_JUDGE_COUNT","PKS_OBSTACLE_PATH","PKS_TIE_PATH"}
 if args.init:
     args.config.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     params={

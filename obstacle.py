@@ -118,7 +118,7 @@ def apply_obstacle(arena, role, team, message):
             obstacle["solved"][obstacle["solution_by"]] -= 1
         labels = set()
         for label, awarded_team, points in obstacle["score_entries"]:
-            state["scores"][awarded_team] -= points
+            arena.change_points(awarded_team,-points)
             labels.add(label)
         state["journal"] = [(label, delta) for label, delta in state["journal"] if label not in labels]
         state["log"].append(f"Hủy hình {image+1}: {reason.strip()}")

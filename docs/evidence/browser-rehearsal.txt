@@ -1,7 +1,0 @@
-/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
-  from starlette.testclient import TestClient as TestClient  # noqa
-PASS 8/8: điều hành, sân khấu, 6 đội đồng thời
-PASS quản trị phát nhạc từ xa; Web Audio chạy ở sân khấu (không xác minh loa vật lý)
-PASS 6 đáp án, đồng hồ 00:00, giấu đáp án trước công bố và điểm đồng bộ
-PASS 5 đội tranh chuông đồng thời, đúng một đội thắng, 8 màn hình đồng bộ
-PASS nộp thực hành → chấm → hoàn tác → tải bản sao

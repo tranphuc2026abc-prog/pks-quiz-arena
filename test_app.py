@@ -236,9 +236,73 @@ class TestArena(unittest.TestCase):
         a.apply("team",1,{"action":"pick","slot":a.s["slot"]})
         self.assertNotEqual(a.s["index"],previous)
 
+    def test_full_rehearsal_three_rounds_tie_and_exports(self):
+        a = self.a
+
+        def admin(action, **kw):
+            return a.apply("admin",-1,dict(action=action,slot=a.s["slot"],**kw))
+
+        def team(index,action,receipt=None,**kw):
+            return a.apply("team",index,dict(action=action,slot=a.s["slot"],**kw),receipt)
+
+        for question in range(10):
+            admin("open")
+            for index in range(6):
+                team(index,"answer",receipt=1,value=a.question()["correct"])
+            admin("reveal")
+            if question<9:
+                admin("next")
+        admin("round",value=2)
+        for index in range(6):
+            team(index,"ob_draw")
+        for owner in a.s["obstacle"]["owners"]:
+            team(owner,"ob_choose",value=0)
+            admin("ob_start")
+            admin("ob_judge",correct=True)
+            admin("ob_reveal")
+            admin("ob_keyword")
+            team(owner,"ob_buzz")
+            admin("ob_judge",correct=True)
+            admin("ob_next")
+        admin("round",value=3)
+        for index in range(6):
+            team(index,"pick")
+            a.due=time.monotonic()-1
+            a.expire()
+            admin("present")
+            admin("finish_present")
+            for judge in range(3):
+                admin("ballot",judge=judge,criteria=[30,25,25])
+            admin("publish_finale")
+            if index<5:
+                admin("next")
+        self.assertEqual(a.s["round_scores"],[[100]*6,[100]*6,[80]*6])
+        admin("rank_final")
+
+        def answer_tie(receipt):
+            admin("tie_start")
+            self.assertNotIn("correct",a.payload("team",0)["question"])
+            question=a.ties[a.s["final"]["index"]]
+            for index in a.s["final"]["eligible"]:
+                team(index,"answer",receipt=receipt(index),value=question["correct"])
+            admin("tie_reveal")
+
+        answer_tie(lambda _:1)
+        self.assertIsNone(a.s["final"]["winner"])
+        admin("tie_next")
+        for index in range(5):
+            answer_tie(lambda t:t+1)
+            self.assertEqual(a.s["final"]["winner"],index)
+            admin("tie_next")
+        self.assertEqual(a.s["final"]["step"],"done")
+        self.assertEqual([row["team"] for row in a.results()],[1,2,3,4,5,6])
+        self.assertEqual(a.s["scores"],[280]*6)
+        for fmt in ("xlsx","csv","json"):
+            self.assertTrue(a.export_results(fmt)["content"])
+
     def test_signed_backup_restore_and_tamper_rejected(self):
         admin,_=self.connect("admin")
-        self.act(admin,"score",team=2,points=40)
+        self.act(admin,"score",team=2,points=40,reason="Ca kiểm thử")
         backup=self.act(admin,"export")["backup"]
         self.act(admin,"undo")
         bad=copy.deepcopy(backup);bad["state"]["scores"][0]=400
@@ -249,9 +313,9 @@ class TestArena(unittest.TestCase):
 
     def test_output_error_keeps_existing_state(self):
         admin,_=self.connect("admin")
-        self.act(admin,"score",team=0,points=10)
+        self.act(admin,"score",team=0,points=10,reason="Ca kiểm thử")
         with patch.object(self.a,"save",side_effect=OSError("simulated")):
-            self.assertEqual(self.act(admin,"score",team=0,points=90)["type"],"error")
+            self.assertEqual(self.act(admin,"score",team=0,points=90,reason="Ca kiểm thử")["type"],"error")
         self.assertEqual(self.a.s["scores"][0],10)
         self.assertEqual(Arena().s["scores"][0],10)
 
