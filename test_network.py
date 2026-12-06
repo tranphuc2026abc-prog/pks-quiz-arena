@@ -52,15 +52,25 @@ async def main():
                     scored=await until(stage,lambda d:d.get("revealed"))
                     assert sorted(scored["scores"])==list(range(5,11))
                     await cmd("round",value=2)
-                    pick=await until(teams[0],lambda d:d.get("round")==2)
-                    await send(teams[0],action="pick",slot=pick["slot"],value=0)
-                    await until(admin,lambda d:d.get("round")==2 and d.get("phase")=="open")
-                    await cmd("close")
-                    await cmd("buzzopen",kind="question",duration=10)
-                    buzz=await asyncio.gather(*(until(t,lambda d:d.get("phase")=="buzz") for t in teams))
-                    await asyncio.gather(*(send(t,action="buzz",slot=o["slot"]) for t,o in zip(teams[1:],buzz[1:])))
-                    winners=await asyncio.gather(*(until(t,lambda d:d.get("round")==2 and len(d.get("buzz",[]))==1) for t in [admin,stage,*teams]))
-                    assert len({tuple(o["buzz"]) for o in winners})==1 and winners[0]["buzz"][0]!=0
+                    async def round_two(ws,step):
+                        return await until(ws,lambda d:d.get("obstacle",{}).get("step")==step)
+                    for n,ws in enumerate(teams):
+                        draw=await until(ws,lambda d:d.get("obstacle",{}).get("draw_turn")==n)
+                        await send(ws,action="ob_draw",slot=draw["slot"])
+                    choose=await round_two(admin,"choose")
+                    owner=choose["obstacle"]["owner"]
+                    await send(teams[owner],action="ob_choose",slot=choose["slot"],value=0)
+                    preview=await round_two(admin,"preview")
+                    await cmd("ob_start",slot=preview["slot"])
+                    opened=await round_two(admin,"own")
+                    await cmd("ob_judge",slot=opened["slot"],correct=False)
+                    steal=await round_two(admin,"steal_ready")
+                    await cmd("ob_steal",slot=steal["slot"])
+                    eligible=[ws for i,ws in enumerate(teams) if i!=owner]
+                    buzz=await asyncio.gather(*(round_two(ws,"steal_buzz") for ws in eligible))
+                    await asyncio.gather(*(send(ws,action="ob_buzz",slot=o["slot"]) for ws,o in zip(eligible,buzz)))
+                    winners=await asyncio.gather(*(round_two(ws,"steal_answer") for ws in [admin,stage,*teams]))
+                    assert len({o["obstacle"]["winner"] for o in winners})==1 and winners[0]["obstacle"]["winner"]!=owner
                     print("PASS: 8/8 kết nối qua TCP/WebSocket, 6 đáp án, 8 trạng thái cùng đúng một đội giành chuông.")
             finally:
                 proc.terminate()

@@ -63,12 +63,43 @@ function render(){
     (q.options||[]).forEach((v,i)=>btn($('options'),'ABCD'[i]+'. '+v,()=>{answerDraft='ABCD'[i];render();},!team||s.phase!=='open'||!!s.mine,'option '+(s.revealed&&q.correct==='ABCD'[i]?'green correct':(s.mine?.answer??answerDraft)==='ABCD'[i]?'green':'')));
     if(team&&s.phase==='open'&&!s.mine)btn($('options'),'Gửi đáp án',()=>send('answer',{value:answerDraft}),!answerDraft);
   }
-  if(s.round===2){
+  if(s.round===2&&!s.obstacle){
     for(let i=0;i<6;i++)btn($('tiles'),s.tiles.includes(i)?'Mảnh '+(i+1)+' đã mở':s.used.includes(i)?'Đã chọn':'Ô '+(i+1),()=>send('pick',{value:i}),s.used.includes(i)||!team||s.team!==s.turn||s.phase!=='idle','tile');
     $('info').append(node('p','Đội đến lượt: '+(s.turn+1)));
   }
+  if(s.obstacle){
+    const ob=s.obstacle;
+    const actions={
+      preview:['Phát hiệu lệnh','ob_start'],steal_ready:['Mở quyền cướp gợi ý','ob_steal'],
+      reveal_ready:['Công bố gợi ý','ob_reveal'],keyword_ready:['Mở quyền đoán từ khóa','ob_keyword'],
+      clue_done:['Tiếp tục','ob_next'],image_done:['Kết thúc hình này','ob_next']
+    };
+    $('info').append(node('p',ob.step==='draw'?'Bốc thăm · Đội '+(ob.draw_turn+1):
+      ob.step==='complete'?'Đã hoàn thành sáu hình':'Hình '+(ob.image+1)+' · Đội chủ '+(ob.owner+1)));
+    if(team&&ob.step==='draw'&&s.team===ob.draw_turn)btn($('tiles'),'Bốc thăm hình',()=>send('ob_draw'));
+    if(!['draw','complete'].includes(ob.step))for(let clue=0;clue<4;clue++){
+      const opened=ob.opened.includes(clue);
+      btn($('tiles'),opened?'Gợi ý '+(clue+1)+' đã mở':'Gợi ý '+(clue+1),
+        ()=>send('ob_choose',{value:clue}),opened||!team||ob.step!=='choose'||s.team!==ob.owner,'tile');
+    }
+    if(ob.winner!==null)$('buzz').append(node('p','Giành quyền: Đội '+(ob.winner+1)));
+    if(team&&s.phase==='buzz')btn($('buzz'),'GIÀNH QUYỀN',()=>send('ob_buzz'),!s.eligible.includes(s.team),'red big');
+    if(admin&&!s.paused_phase){
+      const action=actions[ob.step];
+      if(action)btn($('info'),action[0],()=>send(action[1]));
+      if(['own','steal_answer','keyword_answer'].includes(ob.step)){
+        btn($('info'),'Đúng',()=>send('ob_judge',{correct:true}));
+        btn($('info'),'Sai',()=>send('ob_judge',{correct:false}));
+      }
+      if(!['draw','complete'].includes(ob.step))btn($('info'),'Hủy và thay hình',()=>{
+        const reason=prompt('Lý do hủy hình đã được BGK xác nhận');
+        if(reason?.trim()&&confirm('Hủy điểm của hình và thay bằng bộ dự phòng?'))
+          send('ob_replace',{reason:reason.trim()});
+      });
+    }
+  }
   if(s.buzz.length)$('buzz').append(node('div','Giành quyền: Đội '+(s.buzz[0]+1)));
-  if(team&&s.phase==='buzz')btn($('buzz'),'🔔 GIÀNH QUYỀN '+(s.kind==='keyword'?'TỪ KHÓA':'TRẢ LỜI'),()=>send('buzz'),!s.eligible.includes(s.team),'red big');
+  if(team&&!s.obstacle&&s.phase==='buzz')btn($('buzz'),'🔔 GIÀNH QUYỀN '+(s.kind==='keyword'?'TỪ KHÓA':'TRẢ LỜI'),()=>send('buzz'),!s.eligible.includes(s.team),'red big');
   $('info').append(node('p','Trạng thái: '+({idle:'Chờ',open:'Đang trả lời',closed:'Đã khóa',buzz:'Mở chuông'}[s.phase])+(s.expired?' • Hết giờ':'')+' • Đã nộp: '+(s.round===3?s.practice_submitted.length:s.submitted.length)));
   if(s.paused_remaining!==null)$('info').append(node('p','Đang tạm dừng'));
   if(s.round===1&&s.opened){
@@ -92,7 +123,8 @@ function render(){
   }
   if(admin){
     $('turn').value=s.turn;$('log').textContent=s.log.join('\n');$('bank').value=s.bank;$('bank').disabled=s.opened||s.round!==1||s.index!==0;
-    $('closeLegacy').hidden=s.round!==2;
+    $('closeLegacy').hidden=s.round!==2||!!s.obstacle;
+    $('legacyBuzz').hidden=!!s.obstacle;
     $('present').disabled=s.finale_stage!=='ready';
     $('finishPresent').disabled=s.finale_stage!=='present'||s.paused_remaining!==null;
     $('publishFinale').disabled=s.finale_stage!=='scoring'||Object.keys(s.judging).length!==s.judge_count;
@@ -153,7 +185,7 @@ $('fullscreen').onclick=()=>document.documentElement.requestFullscreen?.().catch
 document.addEventListener('keydown',e=>{
   if(!s||s.role!=='team'||e.repeat||/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))return;
   if(s.round===1&&s.phase==='open'&&!s.mine&&/^[a-d]$/i.test(e.key)){answerDraft=e.key.toUpperCase();render();}
-  if(s.phase==='buzz'&&e.code==='Space'&&s.eligible.includes(s.team)){e.preventDefault();send('buzz');}
+  if(s.phase==='buzz'&&e.code==='Space'&&s.eligible.includes(s.team)){e.preventDefault();send(s.obstacle?'ob_buzz':'buzz');}
 });
 const tones={test:[440,660],intro:[262,330,392,523,659],round:[392,523,659],open:[440,660],buzz:[880,1175,880],end:[330,220],right:[523,659,784,1047],wrong:[220,165],tile:[330,440,660,880],tick:[740],win:[392,523,659,784,1047,784,1047]};
 $('enableAudio').onclick=async()=>{
@@ -174,6 +206,8 @@ function stageEffects(d){
   if(d.role==='screen'&&previous){
     if(d.audio.seq!==previous.audio.seq)tone(d.audio.cue);
     else if(d.round!==previous.round)tone('round');
+    else if(d.obstacle?.winner!==null&&d.obstacle?.winner!==undefined&&d.obstacle.winner!==previous.obstacle?.winner)tone('buzz');
+    else if(d.obstacle&&d.obstacle.opened.length>(previous.obstacle?.opened.length??0))tone('tile');
     else if(d.buzz.length&&(!previous.buzz.length||d.slot!==previous.slot))tone('buzz');
     else if(d.tiles.length>previous.tiles.length)tone('tile');
     else if(d.expired&&!previous.expired)tone('end');

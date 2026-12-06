@@ -148,20 +148,51 @@ class TestArena(unittest.TestCase):
         self.assertEqual(self.act(admin,"reserve",value=3,target=0)["type"],"error")
         self.assertEqual(self.a.question()["text"],sample)
 
-    def test_buzz_one_winner_and_wrong_keyword_block(self):
-        admin,_=self.connect("admin")
-        self.act(admin,"round",value=2)
-        t0,_=self.connect("team",0);t1,_=self.connect("team",1);t2,_=self.connect("team",2)
-        self.act(t0,"pick",value=1);admin.receive_json();t1.receive_json();t2.receive_json()
-        self.act(admin,"close");t0.receive_json();t1.receive_json();t2.receive_json()
-        opened=self.act(admin,"buzzopen",kind="keyword",duration=15)
-        for t in [t0,t1,t2]: t.receive_json()
-        for t in [t1,t2]: t.send_json({"action":"buzz","slot":opened["slot"]})
-        win=admin.receive_json()["buzz"]
-        self.assertEqual(len(win),1)
-        self.assertEqual(self.act(admin,"block")["blocked"],win)
-        new=self.act(admin,"buzzopen",kind="keyword",duration=15)
-        self.assertNotIn(win[0],new["eligible"])
+    def test_obstacle_draw_points_rights_and_replacement(self):
+        a = self.a
+
+        def ob(action, team=None, **kw):
+            role = "admin" if team is None else "team"
+            return a.apply(role,team,dict(action=action,slot=a.s["slot"],**kw))
+
+        a.apply("admin",-1,{"action":"round","value":2})
+        for team in range(6):
+            ob("ob_draw",team)
+        state=a.s["obstacle"]
+        self.assertEqual(sorted(state["owners"]),list(range(6)))
+        owner,guest,other = state["owners"][:3]
+        ob("ob_choose",owner,value=1)
+        visible = a.payload("team",owner)["question"]
+        self.assertNotIn("correct",visible)
+        self.assertNotIn("keyword",visible)
+        ob("ob_start")
+        self.assertEqual(a.s["duration"],15)
+        ob("ob_judge",correct=False)
+        ob("ob_steal")
+        self.assertEqual(a.s["duration"],5)
+        ob("ob_buzz",guest)
+        self.assertEqual(a.s["duration"],10)
+        with self.assertRaises(ValueError):
+            ob("ob_buzz",other)
+        ob("ob_judge",correct=True)
+        self.assertEqual(a.s["scores"][guest],5)
+        ob("ob_reveal")
+        ob("ob_keyword")
+        ob("ob_buzz",other)
+        ob("ob_judge",correct=False)
+        ob("ob_keyword")
+        with self.assertRaises(ValueError):
+            ob("ob_buzz",other)
+        ob("ob_buzz",guest)
+        ob("ob_judge",correct=True)
+        self.assertEqual(a.s["scores"][guest],50)
+        self.assertEqual(state["solved"][guest],1)
+        self.assertEqual(state["step"],"image_done")
+        ob("ob_replace",reason="BGK xác nhận lộ từ khóa")
+        self.assertEqual(state["images"][0],6)
+        self.assertEqual(a.s["scores"][guest],0)
+        self.assertEqual(state["solved"][guest],0)
+        self.assertEqual(state["blocked"],[])
 
     def test_judge_socket_uses_distinct_credentials_and_cannot_control(self):
         _,bad=self.connect("judge",0,code=CONFIG["PKS_ADMIN_PIN"])
@@ -259,8 +290,8 @@ class TestArena(unittest.TestCase):
                 self.assertNotIn("correct",a.payload("screen",-1)["question"])
                 a.apply("admin",-1,{"action":"reveal"})
                 if i<9: a.apply("admin",-1,{"action":"next"})
-            a.apply("admin",-1,{"action":"round","value":2})
-            self.assertEqual(a.s["round"],2)
+            with self.assertRaisesRegex(ValueError,"bộ hình"):
+                a.apply("admin",-1,{"action":"round","value":2})
         private.write_text(Path("questions.json").read_text(encoding="utf-8"),encoding="utf-8")
         with patch.dict(os.environ,{"PKS_MODE":"competition","PKS_BANK_PATH":str(private)}):
             with self.assertRaisesRegex(RuntimeError,"không trùng"): Arena()

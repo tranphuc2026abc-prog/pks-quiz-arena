@@ -84,16 +84,23 @@ async def main():
                     print("PASS 6 đáp án, khóa khi đủ sáu lượt, giấu đáp án trước công bố và điểm đồng bộ",flush=True)
 
                     await admin.locator('[data-round="2"]').click()
-                    await teams[0].get_by_role("button",name="Ô 1",exact=True).click()
-                    await admin.locator('[data-action="close"]').click()
-                    await admin.locator("#buzzQuestion").click()
-                    await asyncio.gather(*(expect(t.get_by_role("button",name="GIÀNH QUYỀN",exact=False)).to_be_enabled() for t in teams[1:]))
-                    await asyncio.gather(*(t.keyboard.press("Space") for t in teams[1:]))
-                    await expect(stage.locator("#buzz")).to_contain_text("Giành quyền: Đội")
-                    winner=await stage.locator("#buzz").inner_text()
-                    await asyncio.gather(*(expect(t.locator("#buzz")).to_have_text(winner) for t in teams))
-                    assert "Đội 1" not in winner and winner.count("Đội")==1
-                    print("PASS 5 đội tranh chuông đồng thời, đúng một đội thắng, 8 màn hình đồng bộ",flush=True)
+                    for team in teams:
+                        await team.get_by_role("button",name="Bốc thăm hình").click()
+                    for image in range(6):
+                        await expect(stage.locator("#info")).to_contain_text(f"Hình {image+1} · Đội chủ")
+                        label=await stage.locator("#info").inner_text()
+                        owner=int(label.split("Đội chủ ")[1][0])-1
+                        await teams[owner].get_by_role("button",name="Gợi ý 1",exact=True).click()
+                        await admin.get_by_role("button",name="Phát hiệu lệnh",exact=True).click()
+                        await admin.get_by_role("button",name="Đúng",exact=True).click()
+                        await admin.get_by_role("button",name="Công bố gợi ý",exact=True).click()
+                        await admin.get_by_role("button",name="Mở quyền đoán từ khóa",exact=True).click()
+                        await teams[owner].get_by_role("button",name="GIÀNH QUYỀN",exact=True).click()
+                        await expect(stage.locator("#buzz")).to_contain_text(f"Giành quyền: Đội {owner+1}")
+                        await admin.get_by_role("button",name="Đúng",exact=True).click()
+                        await admin.get_by_role("button",name="Kết thúc hình này",exact=True).click()
+                    await expect(stage.locator("#info")).to_contain_text("Đã hoàn thành sáu hình")
+                    print("PASS sáu đội bốc thăm, giải từ khóa theo lượt và hoàn thành vòng 2",flush=True)
 
                     await admin.locator('[data-round="3"]').click()
                     await teams[0].get_by_role("button",name="Bốc thăm tình huống").click()

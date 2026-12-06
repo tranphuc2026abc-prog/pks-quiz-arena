@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
+from obstacle import apply_obstacle, expire_obstacle, initial_obstacle
+
 BASE = Path(__file__).resolve().parent
 PUBLIC_BANKS = (BASE/"questions.json", BASE/"questions.rehearsal.json")
 COUNTS = {"1": 10, "2": 6, "3": 6}
@@ -55,7 +57,7 @@ def initial():
                 expired=False, bank="main", swaps={}, consumed=[], practice={}, marked=[], journal=[],
                 audio={"mute":False, "volume":35, "seq":0, "cue":None}, stage_ready=False,
                 keyword_revealed=False, paused_remaining=None, paused_phase=None, round_one_result=[], finale_stage=None, judging={},
-                finale_results={})
+                finale_results={}, obstacle=None)
 
 
 def rank_correct_answers(answers, correct):
@@ -94,6 +96,25 @@ class Arena:
             if public.intersection(formal) or len(set(formal))!=len(formal):
                 raise RuntimeError("Câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
         self.fingerprint = hashlib.sha256(json.dumps(self.q, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        obstacle_path = os.getenv("PKS_OBSTACLE_PATH")
+        self.obstacles = None
+        if obstacle_path or self.mode=="rehearsal":
+            public_pack = BASE/"obstacles.rehearsal.json"
+            path = Path(obstacle_path) if obstacle_path else public_pack
+            pack = json.loads(path.read_text(encoding="utf-8"))
+            if self.mode=="competition" and pack==json.loads(public_pack.read_text(encoding="utf-8")):
+                raise ValueError("Bộ hình tổng duyệt chỉ dùng ở chế độ tổng duyệt")
+            if not isinstance(pack,list) or len(pack)<7 or any(
+                not isinstance(card["keyword"],str) or not card["keyword"].strip()
+                or not isinstance(card["clues"],list) or len(card["clues"])!=4
+                or any(not isinstance(pair,list) or len(pair)!=2 or
+                       any(not isinstance(value,str) or not value.strip() for value in pair)
+                       for pair in card["clues"]) for card in pack
+            ):
+                raise ValueError("Cần sáu hình chính và ít nhất một hình dự phòng, mỗi hình có bốn gợi ý")
+            self.obstacles = pack
+            bank_json = json.dumps(pack,ensure_ascii=False,sort_keys=True).encode()
+            self.fingerprint = hashlib.sha256(self.fingerprint.encode()+b":"+bank_json).hexdigest()
         self.pin = os.getenv("PKS_ADMIN_PIN", "")
         self.stage_code = os.getenv("PKS_STAGE_CODE", "")
         self.codes = [x.strip() for x in os.getenv("PKS_TEAM_CODES", "").split(",")]
@@ -163,7 +184,7 @@ class Arena:
 
     def payload(self, role, team):
         s = self.s
-        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results"}
+        private = {"answers","log","practice","journal","swaps","consumed","marked","judging","finale_results","obstacle"}
         d = {k:v for k,v in s.items() if k not in private}
         d.update(type="state", now=self.now(), role=role, team=team, rehearsal=self.mode!="competition",
                  finale_points={t:entry["points"] for t,entry in s["finale_results"].items()},
@@ -190,6 +211,22 @@ class Arena:
                     d["question"][key] = q[key]
         if s["round"] == 2 and (role=="admin" or s["keyword_revealed"]):
             d["question"]["keyword"] = self.q["2"][0]["keyword"]
+        if s["round"]==2 and s["obstacle"] is not None:
+            obstacle = s["obstacle"]
+            image = obstacle["image"]
+            card = self.obstacles[obstacle["images"][image]]
+            clue = obstacle["clue"]
+            owner = obstacle["owners"][image] if len(obstacle["owners"])==6 else None
+            d["obstacle"] = {key:obstacle[key] for key in ("step","image","clue","opened","winner")}
+            d["obstacle"].update(owner=owner, draw_turn=next(iter(obstacle["draws"]),None))
+            d["question"] = {}
+            if clue is not None:
+                text, answer = card["clues"][clue]
+                d["question"]["text"] = text
+                if role=="admin" or clue in obstacle["opened"]:
+                    d["question"]["correct"] = answer
+            if role=="admin" or obstacle["solution"]:
+                d["question"]["keyword"] = card["keyword"]
         if role == "admin":
             d.update(answers=s["answers"], practice=s["practice"], log=s["log"][-30:],
                      reserve_used=s["consumed"], reserve_index=s["swaps"].get(self.key()), can_undo=bool(s["journal"]) and not s["journal"][-1][0].startswith(("Chấm câu ","Về đích đội ")))
@@ -214,7 +251,7 @@ class Arena:
             raise ValueError("Bản sao không cùng ngân hàng hoặc chế độ")
         defaults = initial()
         state = data["state"]
-        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results"}
+        added = {"paused_remaining", "paused_phase", "round_one_result", "finale_stage", "judging", "finale_results", "obstacle"}
         if not isinstance(state, dict) or set(defaults)-added-set(state) or set(state)-set(defaults):
             raise ValueError("Cấu trúc bản sao không đúng")
         return {**defaults, **state}
@@ -251,6 +288,8 @@ class Arena:
         if self.due and time.monotonic()>=self.due:
             self.due=0
             self.s.update(phase="closed", expired=True)
+            if self.s["round"]==2 and self.s["obstacle"] is not None:
+                expire_obstacle(self.s)
             if self.s["round"]==3:
                 phase = self.s["finale_stage"]
                 if phase in ("prepare","present"):
@@ -279,6 +318,11 @@ class Arena:
             return True
         if a=="ping":
             return False
+        if s["round"]==2 and s["obstacle"] is not None:
+            if isinstance(a,str) and a.startswith("ob_"):
+                return apply_obstacle(self,role,team,m)
+            if role=="team" or a not in ("stage_ready","audio","round","pause","resume","restore"):
+                raise ValueError("Sử dụng bảng điều khiển tiến trình vòng 2")
         if role=="screen":
             if a!="stage_ready" or type(m.get("ready")) is not bool:
                 raise ValueError("Màn hình chỉ có quyền trình chiếu")
@@ -337,11 +381,16 @@ class Arena:
             else: raise ValueError("Thiếu lệnh âm thanh")
         elif a=="round":
             r=number(m.get("value"),1,3)
-            if self.mode=="competition" and (r!=s["round"]+1 or s["phase"]!="closed" or (s["round"]==1 and (s["index"]!=9 or not s["revealed"])) or (s["round"]==2 and len(s["used"])!=6)):
+            if self.mode=="competition" and r==2 and not self.obstacles:
+                raise ValueError("Chưa cấu hình bộ hình chính thức PKS_OBSTACLE_PATH")
+            if s["round"]==2 and s["obstacle"] is not None and r==3 and s["obstacle"]["step"]!="complete":
+                raise ValueError("Chưa hoàn tất sáu hình ảnh")
+            if self.mode=="competition" and (r!=s["round"]+1 or s["phase"]!="closed" or (s["round"]==1 and (s["index"]!=9 or not s["revealed"]))):
                 raise ValueError("Chưa hoàn tất vòng trước hoặc vòng đã khóa")
             if self.mode!="competition" and s["phase"] in ("open","buzz"):
                 raise ValueError("Đóng lượt hiện hành trước khi chuyển vòng")
             s.update(round=r,index=0,turn=0,tiles=[],used=[],blocked=[],keyword_revealed=False,finale_stage=None,judging={})
+            s["obstacle"] = initial_obstacle() if r==2 and self.obstacles else None
             self.new_slot()
         elif a=="bank":
             value=m.get("value")
