@@ -33,6 +33,12 @@ ROUND_ONE_SECONDS = 15
 CUES = {"test", "intro", "win", "right", "wrong"}
 
 
+def config_path(name):
+    """Resolve relative deployment paths against the repository source."""
+    value = os.getenv(name)
+    return (BASE/Path(value)).resolve() if value else None
+
+
 def read_bank(path):
     return validate_bank(json.loads(Path(path).read_text(encoding="utf-8")))
 
@@ -94,7 +100,7 @@ class Arena:
         self.mode = os.getenv("PKS_MODE", "rehearsal")
         if self.mode not in {"rehearsal", "competition"}:
             raise RuntimeError("PKS_MODE phải là rehearsal hoặc competition")
-        bank_path = os.getenv("PKS_BANK_PATH")
+        bank_path = config_path("PKS_BANK_PATH")
         if self.mode == "competition" and (not bank_path or Path(bank_path).resolve() in PUBLIC_BANKS):
             raise RuntimeError("Chế độ thi chính thức phải có ngân hàng riêng PKS_BANK_PATH")
         self.q = read_bank(bank_path or BASE/"questions.json")
@@ -105,7 +111,7 @@ class Arena:
             if public.intersection(formal) or len(set(formal))!=len(formal):
                 raise RuntimeError("Câu chính thức/dự phòng phải khác nhau và không trùng các câu công khai")
         self.fingerprint = hashlib.sha256(json.dumps(self.q, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        obstacle_path = os.getenv("PKS_OBSTACLE_PATH")
+        obstacle_path = config_path("PKS_OBSTACLE_PATH")
         self.obstacles = None
         if obstacle_path or self.mode=="rehearsal":
             public_pack = BASE/"obstacles.rehearsal.json"
@@ -137,7 +143,7 @@ class Arena:
             self.obstacles = pack
             bank_json = json.dumps(pack,ensure_ascii=False,sort_keys=True).encode()
             self.fingerprint = hashlib.sha256(self.fingerprint.encode()+b":"+bank_json).hexdigest()
-        tie_path = os.getenv("PKS_TIE_PATH")
+        tie_path = config_path("PKS_TIE_PATH")
         self.ties = []
         if tie_path or self.mode=="rehearsal":
             public_ties = BASE/"tiebreak.rehearsal.json"
@@ -169,7 +175,7 @@ class Arena:
         self.secret = os.getenv("PKS_BACKUP_KEY", "").encode()
         if len(self.secret) < 32:
             raise RuntimeError("PKS_BACKUP_KEY phải có ít nhất 32 ký tự")
-        self.path = Path(os.getenv("PKS_STATE_PATH", str(BASE/"state.json")))
+        self.path = config_path("PKS_STATE_PATH") or BASE/"state.json"
         self.lock = asyncio.Lock()
         self.clients = {}
         self.failures = {}
@@ -749,7 +755,8 @@ app=FastAPI(title="PKS QUIZ ARENA",lifespan=lifespan,docs_url=None,redoc_url=Non
 
 @app.get("/health")
 def health():
-    return {"ok":True, "storage_warning":app.state.storage_fault}
+    return {"ok":True, "storage_warning":app.state.storage_fault,
+            "version":os.getenv("RENDER_GIT_COMMIT","local")}
 
 
 @app.get("/")
